@@ -1,4 +1,4 @@
-import type { Exercise, NoteResult, PlayedNote, RunScores, Hand } from './types';
+import type { Exercise, NoteEvent, NoteResult, PlayedNote, RunScores, Hand } from './types';
 import { mod } from './theory';
 
 export interface TimingPoint {
@@ -87,18 +87,34 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   // Matching window per event: half the distance to the nearest other event of the same pitch.
   const byMidi = new Map<number, number[]>();
   for (const x of evs) byMidi.set(x.e.midi, [...(byMidi.get(x.e.midi) ?? []), x.t]);
-  const windowOf = (midi: number, t: number) => {
-    const ts = byMidi.get(midi)!;
+  // How long each expected note should sound (including tied continuations), in ms.
+  const sustainMs = (e: NoteEvent) => {
+    let len = e.dur;
+    let end = e.beat + e.dur;
+    for (;;) {
+      const next = ex.events.find((x) => x.tied && x.midi === e.midi && x.hand === e.hand && Math.abs(x.beat - end) < 1e-6);
+      if (!next) break;
+      len += next.dur;
+      end += next.dur;
+    }
+    return len * beatMs;
+  };
+  // Matching window: half the gap to the next note of the same pitch, at least ~0.6 beat, and for
+  // long notes (held chords) up to 40 % of their length, so a late chord change counts as timing,
+  // not as wrong + missed notes.
+  const windowOf = (e: NoteEvent, t: number) => {
+    const ts = byMidi.get(e.midi)!;
     let nearest = Infinity;
     for (const u of ts) if (u !== t) nearest = Math.min(nearest, Math.abs(u - t));
-    return clamp(Math.min(0.48 * nearest, Math.max(0.6 * beatMs, 180)), 40, 450);
+    const longNote = 0.4 * sustainMs(e);
+    return clamp(Math.min(0.48 * nearest, Math.max(0.6 * beatMs, 180, longNote)), 40, Math.max(450, longNote));
   };
 
   const used = new Set<number>();
   const match = new Map<number, PlayedNote>();
   const results: NoteResult[] = [];
   for (const x of evs) {
-    const w = windowOf(x.e.midi, x.t);
+    const w = windowOf(x.e, x.t);
     let best = -1;
     let bd = Infinity;
     played.forEach((p, pi) => {
@@ -120,7 +136,19 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
     }
   }
   const endMs = ex.totalBeats * beatMs;
-  const extra = played.filter((p, pi) => !used.has(pi) && p.on > -0.5 * beatMs && p.on < endMs + 0.5 * beatMs).length;
+  // Unmatched notes are mistakes, except a note that is part of a chord/note that should be sounding
+  // at that moment (overlap into the next chord, re-striking a held or tied chord): that is harmless.
+  // Only for held notes (a beat or longer): a double strike in a fast passage is still a mistake.
+  const sounding = evs
+    .filter((x) => sustainMs(x.e) >= beatMs - 1)
+    .map((x) => ({ midi: x.e.midi, from: x.t - 150, to: x.t + sustainMs(x.e) + 150 }));
+  const extra = played.filter(
+    (p, pi) =>
+      !used.has(pi) &&
+      p.on > -0.5 * beatMs &&
+      p.on < endMs + 0.5 * beatMs &&
+      !sounding.some((s) => s.midi === p.midi && p.on >= s.from && p.on <= s.to),
+  ).length;
   const matched = match.size;
   const expected = evs.length;
   const notes = accuracy(expected - matched, extra, expected);

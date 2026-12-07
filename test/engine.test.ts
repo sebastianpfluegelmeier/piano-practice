@@ -262,3 +262,46 @@ describe('MIDI timing', () => {
     expect(tm.mode).toBe('arrival');
   });
 });
+
+describe('held chords and pedal', () => {
+  const chordEx = () => {
+    const f = FAMILIES.find((x) => x.id === 'chords')!;
+    const built = f.build({ tier: 1, count: 4, key: makeKey('C', 'major'), style: 'triad', inversion: 'led', perBar: 1, free: false, seed: 3 }, 100);
+    return { ...built, family: 'chords' as const, seed: 1, bpm: 100, difficulty: 1, structural: 1 };
+  };
+  it('a late chord change counts as timing, not as wrong and missed notes', () => {
+    const ex = chordEx();
+    const beatMs = 600;
+    const played = ex.events.filter((e) => !e.tied).map((e) => ({ midi: e.midi, vel: 70, on: e.beat * beatMs + (e.beat > 0 ? 400 : 0), off: e.beat * beatMs + 2000 }));
+    const out = scoreRun(ex, played);
+    expect(out.scores.missed).toBe(0);
+    expect(out.scores.extra).toBe(0);
+    expect(out.scores.notes).toBe(100);
+    expect(out.scores.timing!).toBeLessThan(80);
+  });
+  it('re-striking or overlapping notes of a sounding chord is not an extra note', () => {
+    const ex = chordEx();
+    const beatMs = 600;
+    const played = ex.events.filter((e) => !e.tied).map((e) => ({ midi: e.midi, vel: 70, on: e.beat * beatMs, off: e.beat * beatMs + 2300 }));
+    // re-strike every chord halfway through
+    const again = ex.events.filter((e) => !e.tied).map((e) => ({ midi: e.midi, vel: 50, on: e.beat * beatMs + 1200, off: e.beat * beatMs + 2300 }));
+    const out = scoreRun(ex, [...played, ...again]);
+    expect(out.scores.extra).toBe(0);
+    expect(out.scores.notes).toBe(100);
+    // a genuinely wrong note still counts
+    const wrong = scoreRun(ex, [...played, { midi: 61, vel: 60, on: 300, off: 500 }]);
+    expect(wrong.scores.extra).toBe(1);
+  });
+});
+
+describe('fast passages stay strict', () => {
+  it('a double strike in a fast scale is still an extra note', () => {
+    const f = FAMILIES.find((x) => x.id === 'scale')!;
+    const { exercise: ex } = generate(f, 2, 21);
+    const played = perfect(ex, 0, makeRng(1));
+    const e = ex.events[3];
+    const beatMs = 60000 / ex.bpm;
+    played.push({ midi: e.midi, vel: 60, on: e.beat * beatMs + 60, off: e.beat * beatMs + 100 });
+    expect(scoreRun(ex, played).scores.extra).toBe(1);
+  });
+});
