@@ -15,12 +15,12 @@ scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 
 
 ## Runs
 
-Each run repeats the pattern back to back: 4× by default, fewer for long patterns so a run stays around a minute (Settings → Repetitions per run). The score shows one pass with repeat signs. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
+Each run repeats short patterns back to back (up to 4×, about 30 seconds per run); exercises that already repeat a figure internally (trills, thumb-under, rotation, independence, slurs, thirds, ricochet) are played once. Each exercise is time-boxed to about 2 minutes in total (Settings → Time per exercise); if it isn't mastered by then it comes back tomorrow. The score shows one pass with repeat signs. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
 
 ## What comes next
 
 - **Blocks of 3** exercises from one type; blocks rotate technique → harmony → rhythm/coordination.
-- **Repeat until mastered**: an exercise starts at 85 % of its target tempo. A clean run (90+) moves it ~5 % faster; a solid run (70–89) keeps the tempo; only two rough runs in a row (below 70) slow it down ~5 %. Two clean runs in a row (90+) at full tempo = mastered. After 10 attempts without that it is parked until tomorrow.
+- **Repeat until mastered**: an exercise starts at 90 % of its target tempo. A clean run (90+) moves it ~6 % faster; a solid run (70–89) keeps the tempo; only two rough runs in a row (below 70) slow it down ~5 %. Two clean runs in a row (90+) at full tempo = mastered. After 10 attempts without that it is parked until tomorrow.
 - **Spaced review**: mastered exercises come back after 1, 3, 7, 14 and 30 days (then every 30). A review needs one clean run at full tempo; a miss sends it back to learning. At most one review per block, as the warm-up.
 - **Gradual unlocking**: you start with scales, thumb under, chord voicings and rhythm; one more type unlocks per 3 mastered exercises (or tick "unlock all" in Settings).
 - **Learning path inside a type**: keys open along the circle of fifths (2 at first, +1 per mastered exercise); one hand before hands together, legato before staccato, triads before 7th chords, simple rhythms before polyrhythms (a new stage every 2 masteries).

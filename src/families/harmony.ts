@@ -68,6 +68,7 @@ export const progression: Family<ProgP> = {
     0.6 + 0.7 * p.level + STYLE_D[p.style] + (p.comp ? 0.5 : 0) + (p.free ? 0.9 : 0) + keyDifficulty(p.key) * 0.5 + COUNT_D[p.length] - 0.3,
   density: (p) => p.perBar / 4,
   tempo: { ref: 0.35, slope: 1.3, min: 50, max: 200 },
+  maxReps: 4,
   build(p) {
     // Derive a sub-rng from the stored seed so the chords are reproducible.
     let s = p.seed >>> 0;
@@ -162,6 +163,7 @@ export const chords: Family<ChordP> = {
     COUNT_D[p.count ?? 8] + ((p.roots ?? 12) - 3) * 0.06,
   density: (p) => p.perBar / 4,
   tempo: { ref: 0.35, slope: 1.3, min: 40, max: 180 },
+  maxReps: 4,
   build(p) {
     let s = p.seed >>> 0;
     const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);

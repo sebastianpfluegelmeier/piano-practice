@@ -20,7 +20,9 @@ export const MAX_ATTEMPTS = 10;
 export const STAY_SCORE = 70;
 /** Rough runs in a row before the tempo goes down. */
 export const ROUGH_TO_SLOW = 2;
-export const START_TEMPO = 0.85;
+export const START_TEMPO = 0.9;
+/** Default time box for one exercise (all its runs together), in seconds. */
+export const ITEM_SECONDS = 120;
 /** Most difficulty tempo may contribute (≈ 1.4× the family's reference speed). */
 export const MAX_TEMPO_PART = 0.8;
 export const REVIEW_DAYS = [1, 3, 7, 14, 30];
@@ -42,6 +44,8 @@ export interface Item {
   attempts: number; // runs in the current learning phase
   bestScore: number;
   rough?: number; // rough runs in a row at the current tempo
+  timeSpent?: number; // seconds played in the current visit
+  lastChance?: boolean;
   createdAt: number;
   masteredAt?: number;
   dueAt?: number; // next review (mastered) or retry (parked)
@@ -240,7 +244,31 @@ export interface Step {
 const fmtDays = (d: number) => (d === 1 ? 'tomorrow' : `in ${d} days`);
 
 /** Advance an item after a scored run. Mutates the item. */
-export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold: number, now = Date.now()): Step {
+export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold: number, budget = ITEM_SECONDS, now = Date.now()): Step {
+  const step = applyRunInner(item, ex, sc, passThreshold, now);
+  if (step.done || step.outcome === 'lapsed') {
+    item.timeSpent = 0;
+    item.lastChance = false;
+    return step;
+  }
+  // Time box: about two minutes per exercise, then it comes back tomorrow.
+  item.timeSpent = (item.timeSpent ?? 0) + (ex.totalBeats * 60) / ex.bpm;
+  if (item.timeSpent >= budget) {
+    if (item.streak >= 1 && !item.lastChance) {
+      item.lastChance = true;
+      return { ...step, message: `${step.message} Time is almost up: one last run to master it.` };
+    }
+    item.parked = true;
+    item.dueAt = now + DAY;
+    item.attempts = 0;
+    item.timeSpent = 0;
+    item.lastChance = false;
+    return { outcome: 'parked', done: true, ratingOutcome: item.streak >= 1 ? 0.5 : 0.3, message: `Time is up for this one today (${Math.round(budget / 60)} min). It comes back tomorrow at ${item.bpm} BPM.` };
+  }
+  return step;
+}
+
+function applyRunInner(item: Item, ex: Exercise, sc: RunScores, passThreshold: number, now: number): Step {
   const fam = familyById(item.family);
   const atTarget = ex.bpm >= item.targetBpm;
   const clean = sc.overall >= CLEAN_SCORE && sc.notes >= 90;
@@ -285,7 +313,7 @@ export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold:
     // Clean below full tempo: step up.
     item.streak = 0;
     item.rough = 0;
-    item.bpm = Math.min(item.targetBpm, Math.max(item.bpm + 2, Math.round((item.bpm * 1.05) / 2) * 2));
+    item.bpm = Math.min(item.targetBpm, Math.max(item.bpm + 2, Math.round((item.bpm * 1.06) / 2) * 2));
     step = { outcome: 'faster', done: false, ratingOutcome: null, message: `Clean. Tempo up to ${item.bpm}${item.bpm >= item.targetBpm ? ' (full tempo)' : ` of ${item.targetBpm}`}.` };
   } else if (sc.overall >= stayScore && sc.notes >= 80) {
     // Tolerance band: solid but not clean. Keep the tempo.

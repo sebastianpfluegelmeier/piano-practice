@@ -171,3 +171,27 @@ describe('chord sequences', () => {
     }
   });
 });
+
+describe('time box', () => {
+  it('moves on after the time budget, with one last chance when half-mastered', async () => {
+    const { newItem, exerciseOf, emptyLibrary, applyRun } = await import('../src/curriculum');
+    const { emptySkill } = await import('../src/skill');
+    const it = newItem(emptyLibrary(), emptySkill(), 'scale', makeRng(3), 33);
+    const ex = exerciseOf(it);
+    const secs = (ex.totalBeats * 60) / ex.bpm;
+    const budget = secs * 2.5;
+    expect(applyRun(it, ex, sc(80), 80, budget).outcome).toBe('stay');
+    expect(applyRun(it, ex, sc(80), 80, budget).outcome).toBe('stay');
+    const last = applyRun(it, ex, sc(80), 80, budget);
+    expect(last.outcome).toBe('parked');
+    expect(last.done).toBe(true);
+  });
+  it('never loops exercises that repeat internally', async () => {
+    const { autoReps, generate, familyById } = await import('../src/engine');
+    const tu = generate(familyById('thumbUnder'), 2, 5).exercise;
+    expect(autoReps(tu, familyById('thumbUnder').maxReps)).toBe(1);
+    const sc4 = generate(familyById('scale'), 2, 5).exercise;
+    const n = autoReps(sc4, familyById('scale').maxReps);
+    expect(n * (sc4.totalBeats * 60) / sc4.bpm).toBeLessThanOrEqual(Math.max(30, (sc4.totalBeats * 60) / sc4.bpm));
+  });
+});

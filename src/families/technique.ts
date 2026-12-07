@@ -56,6 +56,7 @@ export const scale: Family<ScaleP> = {
     (p.dyn === 'cresc' ? 0.3 : 0) + keyDifficulty(p.key),
   density: (p) => p.sub,
   tempo: { ref: 3, slope: 1.6, min: 40, max: 200 },
+  maxReps: 4,
   build(p) {
     const type = majorOf(p.key);
     const O = p.octaves;
@@ -164,6 +165,7 @@ export const arpeggio: Family<ArpP> = {
   },
   density: (p) => p.grouping,
   tempo: { ref: 3, slope: 1.6, min: 40, max: 180 },
+  maxReps: 4,
   build(p) {
     const tones = ARP_TONES[p.chord];
     const root = p.key.tonic;
@@ -232,6 +234,7 @@ export const thumbUnder: Family<ThumbP> = {
   structural: (p) => 0.8 + { 2: 0, 3: 0.2, 4: 0.4, 5: 0.7 }[p.k] + HAND_D[p.hands] + keyDifficulty(p.key) * 0.6,
   density: () => 4,
   tempo: { ref: 4, slope: 1.8, min: 40, max: 200 },
+  maxReps: 1,
   build(p) {
     const k = p.k;
     const cycle: { d: number; f: number }[] = [];
@@ -281,6 +284,7 @@ export const thirds: Family<ThirdsP> = {
   structural: (p) => 1.8 + HAND_D[p.hands] + keyDifficulty(p.key),
   density: () => 2,
   tempo: { ref: 2.5, slope: 1.6, min: 40, max: 160 },
+  maxReps: 1,
   build(p) {
     const seq = new Seq();
     const steps: number[] = [];
@@ -331,6 +335,7 @@ export const ricochet: Family<RicochetP> = {
   structural: (p) => 1.3 + { quarters: 0, triplet: 0.6, sixteenths: 1.0 }[p.rhythm] + { R: 0, L: 0.2, parallel: 0.6 }[p.hands] + keyDifficulty(p.key) * 0.5,
   density: (p) => ({ quarters: 1, triplet: 3, sixteenths: 4 })[p.rhythm],
   tempo: { ref: 4, slope: 1.6, min: 40, max: 160 },
+  maxReps: 1,
   build(p) {
     const seq = new Seq();
     const steps = [0, 1, 2, 3, 4, 3, 2, 1, 0];
@@ -386,6 +391,7 @@ export const octaves: Family<OctP> = {
   structural: (p) => 1.8 + { R: 0, L: 0.15, parallel: 0.6 }[p.hands] + (p.octaves - 1) * 0.4 + keyDifficulty(p.key),
   density: (p) => p.sub,
   tempo: { ref: 2, slope: 1.6, min: 40, max: 180 },
+  maxReps: 2,
   build(p) {
     const seq = new Seq();
     const n = 7 * p.octaves;
@@ -436,6 +442,7 @@ export const trill: Family<TrillP> = {
   structural: (p) => 0.8 + { 1: 0, 2: 0.1, 3: 0.5, 4: 0.7 }[p.pair] + { 4: 0, 6: 0.3, 8: 0.4 }[p.burst] + { R: 0, L: 0.2, parallel: 0.6 }[p.hands] + keyDifficulty(p.key) * 0.4,
   density: (p) => (p.burst === 6 ? 6 : 4),
   tempo: { ref: 5, slope: 1.8, min: 40, max: 160 },
+  maxReps: 1,
   build(p) {
     const seq = new Seq();
     const steps = [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 0];
@@ -494,6 +501,7 @@ export const rotation: Family<RotP> = {
   structural: (p) => 1.0 + { 1: 0, 2: 0.2, 3: 0.4, 4: 0.5 }[p.interval] + { R: 0, L: 0.2, parallel: 0.7 }[p.hands] + keyDifficulty(p.key) * 0.5,
   density: () => 2,
   tempo: { ref: 2.5, slope: 1.4, min: 40, max: 160 },
+  maxReps: 1,
   build(p) {
     const seq = new Seq();
     const pairs: [number, number][] = [];
@@ -546,6 +554,7 @@ export const independence: Family<IndP> = {
   structural: (p) => 1.4 + (p.rhythm === 16 ? 0.5 : 0) + { R: 0, L: 0.2, parallel: 0.8 }[p.hands] + keyDifficulty(p.key) * 0.5,
   density: (p) => (p.rhythm === 16 ? 4 : 2),
   tempo: { ref: 2.5, slope: 1.4, min: 40, max: 160 },
+  maxReps: 1,
   build(p) {
     const seq = new Seq();
     const n = p.rhythm === 16 ? 15 : 7;
@@ -602,6 +611,7 @@ export const slurs: Family<SlurP> = {
   structural: (p) => 0.7 + { 1: 0, 2: 0.1, 3: 0.3, 4: 0.4 }[p.pair] + { R: 0, L: 0.15, parallel: 0.5 }[p.hands] + keyDifficulty(p.key) * 0.4,
   density: () => 2,
   tempo: { ref: 2, slope: 1.4, min: 40, max: 140 },
+  maxReps: 1,
   build(p) {
     const seq = new Seq();
     const steps = [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 0];

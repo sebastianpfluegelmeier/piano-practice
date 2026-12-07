@@ -265,7 +265,8 @@ function changeTempo(dir: number) {
 /** The item's exercise, repeated back to back (4× unless the pattern is long). */
 function repeated(it: Item) {
   const base = exerciseOf(it);
-  return withRepeats(base, settings.reps === 'auto' ? autoReps(base) : settings.reps);
+  const max = familyById(it.family).maxReps ?? 4;
+  return withRepeats(base, settings.reps === 'auto' ? autoReps(base, max) : Math.min(settings.reps, max));
 }
 
 /** SVG element for an event (or chord slot) index; repeats map onto the one drawn pass. */
@@ -294,7 +295,9 @@ function updateLevelPanel() {
     $('#block-label').textContent = `Exercise ${b.index + 1} of ${b.slots.length} in this block`;
     const kind = item.reviewing ? 'Review' : item.lapses && item.status === 'learning' ? 'Relearning' : 'New';
     const tempo = item.reviewing ? `full tempo ${item.targetBpm}` : item.bpm >= item.targetBpm ? `full tempo ${item.targetBpm}` : `tempo ${item.bpm} → ${item.targetBpm}`;
-    $('#item-label').textContent = `${kind} · ${tempo} · clean`;
+    const left = Math.max(0, settings.minutesPerItem * 60 - (item.timeSpent ?? 0));
+    const timeLeft = item.reviewing ? '' : ` · ${Math.floor(left / 60)}:${String(Math.round(left % 60)).padStart(2, '0')} left`;
+    $('#item-label').textContent = `${kind} · ${tempo}${timeLeft} · clean`;
     const need = item.reviewing ? 1 : CLEAN_NEEDED;
     const have = item.reviewing ? 0 : item.streak;
     $('#clean-dots').innerHTML = Array.from({ length: need }, (_, i) => `<i class="${i < have ? 'done' : ''}"></i>`).join('');
@@ -602,7 +605,7 @@ async function finishRun() {
   const it = item!;
   const wasReview = !!it.reviewing;
   const unlockedBefore = unlockedFamilies(lib, settings.unlockAll).length;
-  const step = applyRun(it, ex, out.scores, settings.passThreshold);
+  const step = applyRun(it, ex, out.scores, settings.passThreshold, settings.minutesPerItem * 60);
   let before = ratingOf(skill, family.id);
   let after = before;
   if (step.ratingOutcome !== null) {
@@ -936,7 +939,11 @@ function renderSettings() {
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
         <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
         <label class="field"><span>Repetitions per run</span>
-          <select id="s-reps">${opt('auto', 'Auto: 4×, fewer for long patterns (about 1 minute max)', String(settings.reps))}${opt('1', 'Once', String(settings.reps))}${opt('2', '2×', String(settings.reps))}${opt('4', '4×', String(settings.reps))}</select>
+          <select id="s-reps">${opt('auto', 'Auto: up to 4× for short patterns, about 30 s per run', String(settings.reps))}${opt('1', 'Once', String(settings.reps))}${opt('2', 'Up to 2×', String(settings.reps))}${opt('4', 'Up to 4×', String(settings.reps))}</select>
+          <small>Exercises that already repeat a figure (trills, thumb-under, rotation…) are never looped.</small>
+        </label>
+        <label class="field"><span>Time per exercise</span>
+          <select id="s-mins">${[1, 2, 3, 5].map((m) => opt(String(m), `${m} min, then it comes back tomorrow`, String(settings.minutesPerItem))).join('')}</select>
         </label>
         <label class="field"><span>Pass mark</span>
           <select id="s-pass">${[70, 75, 80, 85, 90].map((v) => opt(String(v), `${v} overall (and 90 % notes)`, String(settings.passThreshold))).join('')}</select>
@@ -978,6 +985,10 @@ function renderSettings() {
   };
   ($('#s-hints') as HTMLInputElement).onchange = (e) => {
     settings.hints = (e.target as HTMLInputElement).checked;
+    void saveSettings();
+  };
+  ($('#s-mins') as HTMLSelectElement).onchange = (e) => {
+    settings.minutesPerItem = Number((e.target as HTMLSelectElement).value);
     void saveSettings();
   };
   ($('#s-reps') as HTMLSelectElement).onchange = (e) => {

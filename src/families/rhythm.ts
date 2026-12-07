@@ -80,6 +80,7 @@ export const rhythm: Family<RhythmP> = {
   structural: (p) => (p.poly === '3:2' ? 2.2 : p.poly === '4:3' ? 3.2 : 0.5 + p.tier * 0.7 + (p.lhPulse ? 0.6 : 0)),
   density: (p) => (p.poly === '3:2' ? 3 : p.poly === '4:3' ? 4 : TIER_DENSITY[p.tier]),
   tempo: { ref: 3, slope: 1.4, min: 50, max: 180 },
+  maxReps: 2,
   build(p) {
     let s = p.seed >>> 0;
     const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -151,6 +152,7 @@ export const coordination: Family<CoordP> = {
   structural: (p) => 1.0 + LH_D[p.lh] + p.rhTier * 0.5 + (p.contrast ? 0.5 : 0) + keyDifficulty(p.key) * 0.5,
   density: (p) => Math.max(LH_DENS[p.lh], TIER_DENSITY[p.rhTier]),
   tempo: { ref: 2.5, slope: 1.4, min: 50, max: 180 },
+  maxReps: 2,
   build(p) {
     let s = p.seed >>> 0;
     const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);

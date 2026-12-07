@@ -100,8 +100,8 @@ export function retempo(f: Family, p: unknown, bpm: number, seed: number): Exerc
   return buildExercise(f, p, Math.min(f.tempo.max, Math.max(f.tempo.min, bpm)), seed);
 }
 
-/** How many times to repeat a pattern in one run: up to 4, keeping a run under about a minute. */
-export function autoReps(ex: Exercise, maxReps = 4, maxSeconds = 60): number {
+/** How many times to repeat a pattern in one run: up to maxReps, keeping a run around 30 seconds. */
+export function autoReps(ex: Exercise, maxReps = 4, maxSeconds = 30): number {
   const secs = (ex.totalBeats * 60) / ex.bpm;
   return Math.max(1, Math.min(maxReps, Math.floor(maxSeconds / Math.max(1, secs))));
 }

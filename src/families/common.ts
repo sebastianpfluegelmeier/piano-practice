@@ -21,6 +21,8 @@ export interface Family<P = any> {
   density(p: P): number;
   /** ref = notes per second that count as tempo difficulty 0; slope = difficulty per doubling. */
   tempo: { ref: number; slope: number; min: number; max: number };
+  /** Most back-to-back repetitions per run; 1 for exercises that already repeat a figure internally. */
+  maxReps?: number;
   build(p: P, bpm: number): Built;
 }
 

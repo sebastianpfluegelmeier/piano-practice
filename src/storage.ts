@@ -15,6 +15,7 @@ export interface Settings {
   unlockAll: boolean;
   fingers: boolean;
   reps: 'auto' | 1 | 2 | 4;
+  minutesPerItem: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -29,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   unlockAll: false,
   fingers: true,
   reps: 'auto',
+  minutesPerItem: 2,
 };
 
 const DB = 'piano-practice';
