@@ -327,18 +327,23 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
           });
           ps.voices[bi].draw(ctx, ps.st);
           beams.forEach((bm) => bm.setContext(ctx).draw());
+          // Tuplet number once per bar (the usual "simile" convention), on the side away from the
+          // finger numbers (RH fingers sit above, LH fingers below), clear of stems and beams.
+          let tupletShown = false;
           for (const t of b.tuplets) {
+            if (tupletShown) break;
+            tupletShown = true;
             const ns = t.getNotes() as StaveNote[];
             const xs = ns.map((q) => q.getAbsoluteX());
-            const up = bi === 0;
-            let yy = up ? Infinity : -Infinity;
-            for (const q of ns) {
-              const ys = q.getYs();
-              const dir = q.getStemDirection();
-              if (up) yy = Math.min(yy, dir === 1 ? Math.min(...ys) - 38 : Math.min(...ys) - 12);
-              else yy = Math.max(yy, dir === -1 ? Math.max(...ys) + 44 : Math.max(...ys) + 22);
-            }
-            yy = up ? Math.min(yy, ps.st.getYForLine(0) - 8) : Math.max(yy, ps.st.getYForLine(4) + 22);
+            const below = ps.hand === 'R' && bi === 0;
+            const heads = ns.flatMap((q) => q.getYs());
+            const tips = ns.map((q) => {
+              const ext = q.getStemExtents();
+              return q.getStemDirection() === -1 ? Math.max(ext.topY, ext.baseY) : Math.min(ext.topY, ext.baseY);
+            });
+            const yy = below
+              ? Math.max(Math.max(...heads) + 18, Math.max(...tips) + 14, ps.st.getYForLine(4) + 18)
+              : Math.min(Math.min(...heads) - 10, Math.min(...tips) - 8, ps.st.getYForLine(0) - 8);
             tupletNums.push({ x: (Math.min(...xs) + Math.max(...xs)) / 2 + 5, y: yy, text: (t as Tuplet & { _label?: string })._label ?? '3' });
           }
           b.ties.forEach(([a, c]) => new StaveTie({ firstNote: a, lastNote: c, firstIndexes: a.getKeys().map((_, i) => i), lastIndexes: c.getKeys().map((_, i) => i) }).setContext(ctx).draw());

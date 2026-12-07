@@ -216,10 +216,10 @@ h1 { margin: 0; font-size: clamp(1.35rem, 4vw, 1.75rem); font-weight: 720; lette
 }
 .score { padding: 0.25rem 0.25rem 0; }
 .score-svg { display: block; width: 100%; height: auto; }
-.score-svg .chord-label { font: 700 15px Inter, ui-sans-serif, system-ui, sans-serif; fill: #181b1a; }
-.score-svg .repeat-label { font: 700 13px Inter, ui-sans-serif, system-ui, sans-serif; fill: #245fe5; }
-.score-svg .tuplet-num { font: italic 700 13px Georgia, 'Times New Roman', serif; fill: #181b1a; }
-.score-svg .roman-label { font: 600 12px Inter, ui-sans-serif, system-ui, sans-serif; fill: #68706c; }
+.score-svg .chord-label { stroke: none; font: 700 15px Inter, ui-sans-serif, system-ui, sans-serif; fill: #181b1a; }
+.score-svg .repeat-label { stroke: none; font: 700 13px Inter, ui-sans-serif, system-ui, sans-serif; fill: #245fe5; }
+.score-svg .tuplet-num { stroke: none; font: italic 700 13px Georgia, 'Times New Roman', serif; fill: #181b1a; }
+.score-svg .roman-label { stroke: none; font: 600 12px Inter, ui-sans-serif, system-ui, sans-serif; fill: #68706c; }
 .score-svg .is-current path, .score-svg .is-current text, .score-svg text.chord-label.is-current { fill: #245fe5; stroke: #245fe5; }
 .score-svg .is-done path, .score-svg .is-done text { fill: #7d8a84; stroke: #7d8a84; }
 .score-svg .r-ok path, .score-svg .r-ok text, .score-svg text.chord-label.r-ok { fill: #167b57; stroke: #167b57; }
