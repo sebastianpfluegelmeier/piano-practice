@@ -1,0 +1,893 @@
+import './style.css';
+import { Midi, type NoteMsg } from './midi';
+import { Audio } from './audio';
+import { Keyboard } from './keyboard';
+import { renderScore, loadNotationFonts, type Rendered } from './notation';
+import { FAMILIES, familyById, generate, retempo } from './engine';
+import type { Family } from './families/common';
+import { scoreRun, type ScoreOutput } from './scoring';
+import { pickFamily, targetDifficulty, keyWeightFn, recordRun, ratingOf, type SkillState } from './skill';
+import * as store from './storage';
+import { randomSeed, makeRng } from './rng';
+import { keyId, mod } from './theory';
+import type { Exercise, PlayedNote, RunRecord, FamilyId } from './types';
+
+// ---------------------------------------------------------------- helpers
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const fmtLevel = (r: number) => r.toFixed(1);
+const now = () => performance.now();
+
+// ---------------------------------------------------------------- state
+
+let settings: store.Settings = store.DEFAULT_SETTINGS;
+let skill: SkillState;
+let runs: RunRecord[] = [];
+const midi = new Midi();
+const audio = new Audio();
+let kb: Keyboard;
+const rng = makeRng(randomSeed());
+
+interface Current {
+  family: Family;
+  params: unknown;
+  ex: Exercise;
+  rendered: Rendered | null;
+}
+let cur: Current | null = null;
+
+type Mode = 'idle' | 'listen' | 'try' | 'countin' | 'run' | 'result';
+let mode: Mode = 'idle';
+let raf = 0;
+let played: PlayedNote[] = [];
+let t0Perf = 0;
+let lastResult: ScoreOutput | null = null;
+let selectedFamily: FamilyId | null = null;
+
+// ---------------------------------------------------------------- views
+
+function showView(v: string) {
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.classList.toggle('active', b.dataset.view === v);
+  for (const s of document.querySelectorAll<HTMLElement>('.view')) s.hidden = s.id !== `view-${v}`;
+  if (v === 'progress') renderProgress();
+  if (v === 'settings') renderSettings();
+  if (v === 'practice' && cur && mode !== 'run' && mode !== 'countin') drawScore();
+}
+
+function setTheme(t: store.Settings['theme']) {
+  if (t === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  try {
+    localStorage.setItem('pp-theme', JSON.stringify(t));
+  } catch {
+    /* private mode */
+  }
+  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  $('#theme-color').setAttribute('content', dark ? '#101211' : '#f3f5f4');
+}
+
+function midiLabel() {
+  const pill = $('#midi-pill');
+  const label = $('#midi-label');
+  pill.classList.remove('ok', 'warn');
+  const name = midi.deviceName();
+  if (midi.status === 'ready' && name) {
+    pill.classList.add('ok');
+    label.textContent = name;
+  } else if (midi.status === 'ready') {
+    pill.classList.add('warn');
+    label.textContent = 'No MIDI device · plug in the piano';
+  } else if (midi.status === 'unsupported') {
+    pill.classList.add('warn');
+    label.textContent = 'No Web MIDI here · use MIDIWeb Browser';
+  } else if (midi.status === 'denied') {
+    pill.classList.add('warn');
+    label.textContent = 'MIDI access denied';
+  } else label.textContent = 'Connecting MIDI…';
+}
+
+// ---------------------------------------------------------------- practice view
+
+function practiceSkeleton() {
+  $('#view-practice').innerHTML = `
+    <section class="run-panel" aria-label="Level">
+      <div class="run-meta"><span><strong id="fam-name"></strong><span id="fam-sep"> · </span><span id="fam-cat"></span></span><span id="lvl-label"></span></div>
+      <div class="progress-track" title="Your level (bar) and this exercise (mark)"><div class="progress-fill" id="lvl-bar"></div><div class="progress-mark" id="diff-mark"></div></div>
+      <div class="run-submeta"><span id="diff-label"></span><span id="runs-label"></span></div>
+    </section>
+    <article class="exercise-card">
+      <div class="ex-head">
+        <div>
+          <p class="ex-kicker" id="ex-kicker"></p>
+          <h2 id="ex-title"></h2>
+          <p class="ex-sub" id="ex-sub"></p>
+        </div>
+        <div class="ex-tempo">
+          <button class="tempo-step" id="tempo-down" type="button" aria-label="Slower">−</button>
+          <div class="tempo-box"><strong id="ex-bpm"></strong><span>BPM</span></div>
+          <button class="tempo-step" id="tempo-up" type="button" aria-label="Faster">+</button>
+        </div>
+      </div>
+      <p class="ex-instr" id="ex-instr"></p>
+      <div class="ex-meta" id="ex-meta"></div>
+      <div class="score-wrap" id="score-wrap">
+        <div class="score" id="score"></div>
+        <div class="cursor" id="cursor" hidden></div>
+        <div class="count-in" id="count-in" hidden><span></span></div>
+      </div>
+      <div class="results" id="results" hidden></div>
+    </article>
+    <div class="controls">
+      <button class="quiet-button" id="btn-listen" type="button">Listen</button>
+      <button class="quiet-button" id="btn-try" type="button">Try it</button>
+      <button class="primary-button" id="btn-start" type="button">Start with metronome</button>
+      <span class="spacer"></span>
+      <button class="quiet-button" id="btn-next" type="button">Next exercise</button>
+    </div>
+    <p class="feedback" id="feedback" aria-live="polite"></p>
+    <div class="keyboard" id="keyboard" aria-label="Keyboard"></div>`;
+  kb = new Keyboard($('#keyboard'));
+  kb.onPress = (m, on) => midi.inject({ type: on ? 'on' : 'off', midi: m, vel: 80, t: now() });
+  $('#btn-listen').onclick = () => (mode === 'listen' ? stopAll() : listen());
+  $('#btn-try').onclick = () => (mode === 'try' ? stopAll('Stopped.') : startTry());
+  $('#btn-start').onclick = () => (mode === 'run' || mode === 'countin' ? stopAll('Run stopped, nothing recorded.') : startRun());
+  $('#btn-next').onclick = () => {
+    stopAll();
+    newExercise();
+  };
+  $('#tempo-down').onclick = () => changeTempo(-1);
+  $('#tempo-up').onclick = () => changeTempo(1);
+}
+
+function feedback(text: string, kind: '' | 'success' | 'error' = '') {
+  const f = $('#feedback');
+  f.textContent = text;
+  f.className = `feedback ${kind}`;
+}
+
+function newExercise(familyId?: FamilyId) {
+  const fid = familyId ?? pickFamily(skill, settings.enabled, rng);
+  const f = familyById(fid);
+  const seed = randomSeed();
+  const g = generate(f, targetDifficulty(skill, fid, rng), seed, keyWeightFn(skill, fid));
+  cur = { family: f, params: g.params, ex: g.exercise, rendered: null };
+  showExercise();
+}
+
+function changeTempo(dir: number) {
+  if (!cur || mode === 'run' || mode === 'countin') return;
+  const step = cur.ex.bpm < 80 ? 4 : 8;
+  cur.ex = retempo(cur.family, cur.params, cur.ex.bpm + dir * step, cur.ex.seed);
+  showExercise();
+}
+
+function updateLevelPanel() {
+  if (!cur) return;
+  const r = ratingOf(skill, cur.family.id);
+  $('#fam-name').textContent = cur.family.name;
+  $('#fam-cat').textContent = cur.family.category === cur.family.name ? '' : cur.family.category;
+  $('#fam-sep').hidden = cur.family.category === cur.family.name;
+  $('#lvl-label').textContent = `Level ${fmtLevel(r)}`;
+  $('#lvl-bar').style.width = `${Math.min(100, (r / 10) * 100)}%`;
+  $('#diff-mark').style.left = `${Math.min(99, Math.max(0, (cur.ex.difficulty / 10) * 100))}%`;
+  const d = cur.ex.difficulty - r;
+  $('#diff-label').textContent = `This exercise ${fmtLevel(cur.ex.difficulty)} · ${d > 0.6 ? 'a stretch' : d > 0.1 ? 'slightly above you' : d > -0.4 ? 'at your level' : 'comfortable'}`;
+  $('#runs-label').textContent = `${skill.runs[cur.family.id] ?? 0} runs`;
+}
+
+function showExercise() {
+  if (!cur) return;
+  const { ex, family } = cur;
+  $('#ex-kicker').textContent = family.category === family.name ? family.name : `${family.category} · ${family.name}`;
+  $('#ex-title').textContent = ex.title;
+  $('#ex-sub').textContent = ex.subtitle;
+  $('#ex-bpm').textContent = String(ex.bpm);
+  $('#ex-instr').textContent = ex.instructions;
+  const tags = [
+    `${ex.beatsPerBar}/4 · ${ex.totalBeats / ex.beatsPerBar} bar${ex.totalBeats / ex.beatsPerBar === 1 ? '' : 's'}`,
+    ex.dynamics === 'shape' ? `Dynamics: ${ex.dynamicsText ?? 'shaped'}` : 'Dynamics: even',
+  ];
+  $('#ex-meta').innerHTML = tags.map((t, i) => `<span class="tag${i === 1 ? ' accent' : ''}">${esc(t)}</span>`).join('');
+  ($('#tempo-down') as HTMLButtonElement).disabled = ex.bpm <= family.tempo.min;
+  ($('#tempo-up') as HTMLButtonElement).disabled = ex.bpm >= family.tempo.max;
+  $('#results').hidden = true;
+  lastResult = null;
+  mode = 'idle';
+  syncButtons();
+  updateLevelPanel();
+  const ms = ex.slots ? [48, 84] : ex.events.map((e) => e.midi);
+  kb.setRange(Math.min(...ms), Math.max(...ms));
+  kb.setHints([]);
+  feedback(ex.slots ? 'Free voicing: you choose the notes.' : 'Listen or try it at your own pace first, then start with the metronome.');
+  drawScore();
+}
+
+function drawScore() {
+  if (!cur) return;
+  const el = $('#score');
+  const w = Math.max(320, Math.round(el.clientWidth || 900));
+  try {
+    cur.rendered = renderScore(el, cur.ex, w);
+  } catch (err) {
+    console.error(err);
+    el.innerHTML = `<p class="empty" style="padding:1rem">Could not draw this exercise: ${esc(String(err))}</p>`;
+    cur.rendered = null;
+  }
+  if (lastResult) paintResults(lastResult);
+}
+
+function syncButtons() {
+  const listen = $('#btn-listen');
+  const tryB = $('#btn-try');
+  const start = $('#btn-start');
+  listen.textContent = mode === 'listen' ? 'Stop' : 'Listen';
+  tryB.textContent = mode === 'try' ? 'Stop trying' : 'Try it';
+  tryB.classList.toggle('is-on', mode === 'try');
+  start.textContent = mode === 'run' || mode === 'countin' ? 'Stop' : mode === 'result' ? 'Run again' : 'Start with metronome';
+  const busy = mode === 'run' || mode === 'countin';
+  (listen as HTMLButtonElement).disabled = busy;
+  (tryB as HTMLButtonElement).disabled = busy;
+  ($('#btn-next') as HTMLButtonElement).disabled = busy;
+  ($('#tempo-down') as HTMLButtonElement).disabled = busy || !!(cur && cur.ex.bpm <= cur.family.tempo.min);
+  ($('#tempo-up') as HTMLButtonElement).disabled = busy || !!(cur && cur.ex.bpm >= cur.family.tempo.max);
+}
+
+function clearMarks() {
+  if (!cur?.rendered) return;
+  for (const el of cur.rendered.els.values()) el.classList.remove('is-current', 'is-done', 'r-ok', 'r-off', 'r-missed');
+}
+
+function stopAll(msg?: string) {
+  cancelAnimationFrame(raf);
+  audio.stopAll();
+  midi.allNotesOff();
+  $('#cursor').hidden = true;
+  $('#count-in').hidden = true;
+  if (mode !== 'result') clearMarks();
+  kb.setHints([]);
+  mode = lastResult ? 'result' : 'idle';
+  syncButtons();
+  if (msg) feedback(msg);
+}
+
+// ---------------------------------------------------------------- cursor
+
+function placeCursor(beat: number) {
+  const r = cur?.rendered;
+  if (!r || !r.anchors.length) return;
+  const svgW = r.svg.viewBox.baseVal.width;
+  const scale = r.svg.clientWidth / svgW;
+  let i = 0;
+  while (i + 1 < r.anchors.length && r.anchors[i + 1].beat <= beat) i++;
+  const a = r.anchors[i];
+  const b = r.anchors[i + 1];
+  let x = a.x;
+  if (b && b.sys === a.sys && beat > a.beat) x = a.x + ((b.x - a.x) * Math.min(1, (beat - a.beat) / (b.beat - a.beat)));
+  const sys = r.systems[a.sys];
+  const c = $('#cursor');
+  c.hidden = false;
+  c.style.left = `${x * scale + 4}px`;
+  c.style.top = `${sys.top * scale + 4}px`;
+  c.style.height = `${sys.height * scale}px`;
+  const wrap = $('#score-wrap');
+  const top = sys.top * scale;
+  if (top < wrap.scrollTop || top + sys.height * scale > wrap.scrollTop + wrap.clientHeight) wrap.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
+}
+
+// ---------------------------------------------------------------- listen
+
+function listen() {
+  if (!cur) return;
+  stopAll();
+  const ctx = audio.ensure();
+  audio.volume = settings.metronome;
+  const { ex } = cur;
+  const beatSec = 60 / ex.bpm;
+  const t0 = ctx.currentTime + 0.3;
+  const p0 = audio.perfAt(t0);
+  const play = (m: number, vel: number, beat: number, dur: number) => {
+    const at = t0 + beat * beatSec;
+    if (!midi.send(m, vel, audio.perfAt(at), dur * beatSec * 1000 * 0.95)) audio.note(m, vel, at, dur * beatSec);
+  };
+  if (ex.slots) {
+    for (const s of ex.slots) {
+      const root = 48 + mod(s.required[0] - 3, 12);
+      play(root, 70, s.beat, s.dur);
+      for (const pc of s.required) play(60 + pc, 70, s.beat, s.dur);
+    }
+  } else for (const e of ex.events) play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
+  mode = 'listen';
+  syncButtons();
+  const tick = () => {
+    const beat = (now() - p0) / (beatSec * 1000);
+    if (beat > ex.totalBeats + 0.5) return stopAll();
+    if (beat >= 0) placeCursor(beat);
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------- try (wait mode)
+
+interface WaitGroup {
+  idx: number[];
+  midis: Set<number>;
+  pcs: Set<number> | null;
+  beat: number;
+}
+let wait: { groups: WaitGroup[]; gi: number; got: Set<number>; errors: number } | null = null;
+
+function startTry() {
+  if (!cur) return;
+  stopAll();
+  lastResult = null;
+  $('#results').hidden = true;
+  const { ex } = cur;
+  const groups: WaitGroup[] = [];
+  if (ex.slots) ex.slots.forEach((s, i) => groups.push({ idx: [i], midis: new Set(), pcs: new Set(s.required), beat: s.beat }));
+  else {
+    const map = new Map<number, WaitGroup>();
+    ex.events.forEach((e, i) => {
+      const k = Math.round(e.beat * 1000);
+      const g = map.get(k) ?? { idx: [], midis: new Set<number>(), pcs: null, beat: e.beat };
+      g.idx.push(i);
+      g.midis.add(e.midi);
+      map.set(k, g);
+    });
+    groups.push(...[...map.values()].sort((a, b) => a.beat - b.beat));
+  }
+  wait = { groups, gi: 0, got: new Set(), errors: 0 };
+  mode = 'try';
+  syncButtons();
+  feedback('Play at your own pace. The highlighted notes are next.');
+  showWaitGroup();
+}
+
+function showWaitGroup() {
+  if (!wait || !cur?.rendered) return;
+  const g = wait.groups[wait.gi];
+  for (const el of cur.rendered.els.values()) el.classList.remove('is-current');
+  if (!g) return;
+  for (const i of g.idx) cur.rendered.els.get(i)?.classList.add('is-current');
+  if (settings.hints) kb.setHints(g.pcs ? [...g.pcs].map((pc) => 60 + pc) : g.midis);
+  placeCursor(g.beat);
+}
+
+function waitNote(m: number) {
+  if (!wait || !cur) return;
+  const g = wait.groups[wait.gi];
+  if (!g) return;
+  const ok = g.pcs ? cur.ex.slots![g.idx[0]].allowed.includes(mod(m, 12)) : g.midis.has(m);
+  if (!ok) {
+    wait.errors++;
+    kb.flash(m, 'bad');
+    return;
+  }
+  kb.flash(m, 'good');
+  wait.got.add(g.pcs ? mod(m, 12) : m);
+  const need = g.pcs ?? g.midis;
+  if ([...need].every((x) => wait!.got.has(x))) {
+    for (const i of g.idx) {
+      const el = cur.rendered?.els.get(i);
+      el?.classList.remove('is-current');
+      el?.classList.add('is-done');
+    }
+    wait.gi++;
+    wait.got = new Set();
+    if (wait.gi >= wait.groups.length) {
+      const errs = wait.errors;
+      wait = null;
+      mode = 'idle';
+      syncButtons();
+      kb.setHints([]);
+      $('#cursor').hidden = true;
+      feedback(errs === 0 ? 'Clean through. Now start with the metronome.' : `Through with ${errs} wrong note${errs === 1 ? '' : 's'}. Try again or start with the metronome.`, errs === 0 ? 'success' : '');
+      return;
+    }
+    feedback(`${wait.gi} / ${wait.groups.length}${wait.errors ? ` · ${wait.errors} wrong` : ''}`);
+    showWaitGroup();
+  }
+}
+
+// ---------------------------------------------------------------- scored run
+
+function startRun() {
+  if (!cur) return;
+  stopAll();
+  clearMarks();
+  lastResult = null;
+  $('#results').hidden = true;
+  const ctx = audio.ensure();
+  audio.volume = settings.metronome;
+  const { ex } = cur;
+  const beatSec = 60 / ex.bpm;
+  const countIn = ex.beatsPerBar;
+  const t0 = ctx.currentTime + 0.35 + countIn * beatSec;
+  audio.clicks(t0, beatSec, -countIn, ex.totalBeats, ex.beatsPerBar);
+  t0Perf = audio.perfAt(t0);
+  played = [];
+  mode = 'countin';
+  syncButtons();
+  feedback('');
+  $('#score-wrap').scrollTo({ top: 0 });
+  const ci = $('#count-in');
+  const ciNum = ci.querySelector('span')!;
+  const beatMs = beatSec * 1000;
+  const endAt = t0Perf + ex.totalBeats * beatMs + Math.max(600, beatMs);
+  const tick = () => {
+    const t = now();
+    const beat = (t - t0Perf) / beatMs;
+    if (beat < 0) {
+      ci.hidden = false;
+      ciNum.textContent = String(Math.max(1, Math.floor(beat + countIn) + 1));
+    } else {
+      if (mode === 'countin') {
+        mode = 'run';
+        ci.hidden = true;
+      }
+      placeCursor(Math.min(beat, ex.totalBeats));
+    }
+    if (t >= endAt) return finishRun();
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+}
+
+async function finishRun() {
+  if (!cur) return;
+  cancelAnimationFrame(raf);
+  $('#cursor').hidden = true;
+  $('#count-in').hidden = true;
+  const t = now();
+  for (const p of played) if (p.off === null) p.off = t - t0Perf - settings.latencyMs;
+  const { ex, family } = cur;
+  if (!played.length) {
+    mode = 'idle';
+    syncButtons();
+    feedback('No notes arrived. Check the MIDI connection (top right) and try again.', 'error');
+    return;
+  }
+  const out = scoreRun(ex, played, settings.passThreshold);
+  lastResult = out;
+  const { before, after } = recordRun(skill, family.id, keyId(ex.key), ex.difficulty, out.scores);
+  const rec: RunRecord = {
+    id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+    ts: Date.now(),
+    family: family.id,
+    title: ex.title,
+    subtitle: ex.subtitle,
+    keyId: keyId(ex.key),
+    bpm: ex.bpm,
+    seed: ex.seed,
+    params: ex.params,
+    difficulty: Math.round(ex.difficulty * 100) / 100,
+    ratingBefore: before,
+    ratingAfter: after,
+    scores: out.scores,
+  };
+  runs.push(rec);
+  mode = 'result';
+  syncButtons();
+  showResults(out, before, after);
+  updateLevelPanel();
+  await store.addRun(rec);
+  await store.setKV('skill', skill);
+}
+
+function paintResults(out: ScoreOutput) {
+  if (!cur?.rendered) return;
+  clearMarks();
+  for (const r of out.results) cur.rendered.els.get(r.eventIndex)?.classList.add(`r-${r.status}`);
+}
+
+function showResults(out: ScoreOutput, before: number, after: number) {
+  paintResults(out);
+  const s = out.scores;
+  const sub = (label: string, v: number | null) =>
+    v === null ? '' : `<div class="subscore"><span class="lbl">${label}</span><span class="bar"><i style="width:${v}%"></i></span><span class="val">${v}</span></div>`;
+  const notes: string[] = [];
+  if (s.meanAbsMs !== null) {
+    const t = s.tendencyMs ?? 0;
+    const tend = Math.abs(t) < 8 ? 'centred on the beat' : t < 0 ? `rushing by ${-t} ms` : `dragging by ${t} ms`;
+    notes.push(`<li>Timing: <b>±${s.meanAbsMs} ms</b> average, ${tend}</li>`);
+  }
+  if (s.syncMs !== null) notes.push(`<li>Hands together: <b>${s.syncMs} ms</b> apart on shared beats</li>`);
+  if (s.velocityCv !== null) notes.push(`<li>Velocity spread: <b>${Math.round(s.velocityCv * 100)} %</b>${cur?.ex.dynamics === 'shape' ? ' within each dynamic level' : ''}</li>`);
+  notes.push(`<li>Notes: <b>${s.matched}</b> hit · <b>${s.missed}</b> missed · <b>${s.extra}</b> extra</li>`);
+  const delta = after - before;
+  const passed = s.passed;
+  const el = $('#results');
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="result-big">
+      <div class="num">${s.overall}</div>
+      <div class="verdict ${passed ? 'pass' : 'fail'}">${passed ? 'Passed' : 'Not yet'}</div>
+      <div class="delta">Level ${fmtLevel(before)} → <b>${fmtLevel(after)}</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})</div>
+    </div>
+    <div>
+      <div class="subscores">
+        ${sub('Notes', s.notes)}${sub('Timing', s.timing)}${sub('Dynamics', s.dynamics)}${sub('Articulation', s.articulation)}
+      </div>
+      <ul class="result-notes">${notes.join('')}</ul>
+    </div>
+    <div class="chart">
+      <h3>Timing per note (early ↑ / late ↓) and velocity</h3>
+      <div class="chart-fig" id="chart-fig"><svg></svg></div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Right hand</span><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--danger)"></i>Missed</span><span><i style="background:var(--muted);border-radius:1px;height:2px"></i>Velocity</span></div>
+    </div>
+    <div class="controls" style="grid-column:1/-1;margin-top:0">
+      <button class="quiet-button" id="r-retry" type="button">Retry</button>
+      ${passed ? '' : '<button class="quiet-button" id="r-slower" type="button">Retry slower</button>'}
+      <span class="spacer"></span>
+      <button class="primary-button" id="r-next" type="button">Next exercise</button>
+    </div>`;
+  $('#r-retry').onclick = () => startRun();
+  const slower = document.getElementById('r-slower');
+  if (slower) slower.onclick = () => {
+    changeTempo(-1);
+    feedback('Slower. Try it once more.');
+  };
+  $('#r-next').onclick = () => newExercise();
+  const fig = $('#chart-fig');
+  const draw = () => drawChart(fig.querySelector('svg')!, out, fig.clientWidth, fig.clientHeight);
+  const ro = new ResizeObserver(draw);
+  ro.observe(fig);
+  feedback(passed ? (delta > 0 ? 'Passed. The next ones will be a little harder.' : 'Passed.') : 'Not passed yet. Retry, or go slower until it is clean.', passed ? 'success' : 'error');
+}
+
+function drawChart(svg: SVGSVGElement, out: ScoreOutput, W: number, H: number) {
+  if (!W || !H) return;
+  const pts = out.points;
+  const n = pts.length;
+  const padX = 10;
+  const mid = H * 0.42;
+  const span = H * 0.34;
+  const lim = 150;
+  const x = (i: number) => padX + ((W - padX - 10) * (i + 0.5)) / Math.max(1, n);
+  const y = (ms: number) => mid + (Math.max(-lim, Math.min(lim, ms)) / lim) * span;
+  const vy = (v: number) => H - 8 - (v / 127) * (H * 0.3);
+  const parts: string[] = [];
+  parts.push(`<line x1="${padX}" x2="${W - 8}" y1="${mid}" y2="${mid}" stroke="var(--line-strong)" stroke-width="1"/>`);
+  if (W > 520) {
+    for (const ms of [-100, 100]) {
+      parts.push(`<line x1="${padX}" x2="${W - 8}" y1="${y(ms)}" y2="${y(ms)}" stroke="var(--line)" stroke-dasharray="3 4"/>`);
+      parts.push(`<text x="${W - 12}" y="${y(ms) - 4}" font-size="11" text-anchor="end" fill="var(--muted)">100 ms ${ms < 0 ? 'early' : 'late'}</text>`);
+    }
+  }
+  const vpts = pts.map((p, i) => (p.vel !== null ? `${x(i)},${vy(p.vel)}` : null)).filter(Boolean);
+  if (vpts.length > 1) parts.push(`<polyline points="${vpts.join(' ')}" fill="none" stroke="var(--muted)" stroke-width="1.2" opacity="0.6"/>`);
+  const r = Math.max(1.6, Math.min(3.5, (W / Math.max(1, n)) * 0.35));
+  pts.forEach((p, i) => {
+    if (p.errMs === null) {
+      parts.push(`<rect x="${x(i) - 1}" y="${mid - 6}" width="2" height="12" fill="var(--danger)"/>`);
+      return;
+    }
+    // Early (negative) notes plot upward.
+    parts.push(`<circle cx="${x(i)}" cy="${y(p.errMs)}" r="${r}" fill="${p.hand === 'R' ? 'var(--accent)' : 'var(--left)'}"/>`);
+  });
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = parts.join('');
+}
+
+// ---------------------------------------------------------------- MIDI input
+
+function onNote(m: NoteMsg) {
+  kb.press(m.midi, m.type === 'on');
+  if (mode === 'try' && m.type === 'on') waitNote(m.midi);
+  if (mode === 'run' || mode === 'countin') {
+    const t = m.t - t0Perf - settings.latencyMs;
+    if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
+    else {
+      for (let i = played.length - 1; i >= 0; i--) {
+        if (played[i].midi === m.midi && played[i].off === null) {
+          played[i].off = t;
+          break;
+        }
+      }
+    }
+  }
+  if (calib && m.type === 'on') calib.taps.push(m.t);
+}
+
+// ---------------------------------------------------------------- progress view
+
+function renderProgress() {
+  const el = $('#view-progress');
+  const fams = FAMILIES;
+  selectedFamily ??= cur?.family.id ?? fams[0].id;
+  const recent = [...runs].reverse().slice(0, 40);
+  const ks = skill.keyStats[selectedFamily] ?? {};
+  const keyCells = Object.entries(ks)
+    .sort((a, b) => a[1].avg - b[1].avg)
+    .map(([k, v]) => {
+      const c = v.avg >= 85 ? 'var(--success-soft)' : v.avg >= 70 ? 'var(--warn-soft)' : 'var(--danger-soft)';
+      return `<div class="keycell" style="background:${c}">${esc(k.replace('#', '♯').replace(/b(m?)$/, '♭$1'))}<small>${Math.round(v.avg)} · ${v.n}×</small></div>`;
+    })
+    .join('');
+  el.innerHTML = `
+    <section class="panel">
+      <h2>Your levels</h2>
+      <p class="lead">Each exercise family has its own level. Exercises are aimed slightly above it; a pass raises it, a miss lowers it.</p>
+      <div class="fam-grid">
+        ${fams
+          .map((f) => {
+            const r = ratingOf(skill, f.id);
+            const last = skill.lastPlayed[f.id];
+            return `<button class="fam${f.id === selectedFamily ? ' selected' : ''}" data-fam="${f.id}" type="button">
+              <div class="cat">${esc(f.category)}${settings.enabled.includes(f.id) ? '' : ' · off'}</div>
+              <div class="name"><span>${esc(f.name)}</span><span class="lvl">${fmtLevel(r)}</span></div>
+              <div class="bar"><i style="width:${Math.min(100, r * 10)}%"></i></div>
+              <div class="meta">${skill.runs[f.id] ?? 0} runs${last ? ` · ${new Date(last).toLocaleDateString()}` : ''}</div>
+            </button>`;
+          })
+          .join('')}
+      </div>
+      <div class="row" style="margin-top:0.9rem;justify-content:space-between">
+        <strong>${esc(familyById(selectedFamily).name)}: scores by key</strong>
+        <button class="quiet-button" id="practice-fam" type="button">Practise this now</button>
+      </div>
+      ${keyCells ? `<div class="keys-row">${keyCells}</div>` : '<p class="empty">No runs in this family yet.</p>'}
+    </section>
+    <section class="panel">
+      <h2>Recent runs</h2>
+      ${
+        recent.length
+          ? `<div class="scroll"><table><thead><tr><th>When</th><th>Exercise</th><th class="num">BPM</th><th class="num">Score</th><th class="num">Level</th></tr></thead><tbody>
+        ${recent
+          .map(
+            (r) => `<tr><td class="num" style="text-align:left">${new Date(r.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+            <td>${esc(r.title)}<div class="sub">${esc(r.subtitle)}</div></td><td class="num">${r.bpm}</td>
+            <td class="num"><span class="pass-dot" style="background:${r.scores.passed ? 'var(--success)' : 'var(--danger)'}"></span>${r.scores.overall}</td>
+            <td class="num">${fmtLevel(r.ratingAfter)} <span class="sub">(${r.ratingAfter - r.ratingBefore >= 0 ? '+' : ''}${(r.ratingAfter - r.ratingBefore).toFixed(2)})</span></td></tr>`,
+          )
+          .join('')}</tbody></table></div>`
+          : '<p class="empty">No runs yet. Finish an exercise with the metronome and it shows up here.</p>'
+      }
+    </section>
+    <section class="panel">
+      <h2>Backup</h2>
+      <p class="lead">${runs.length} runs stored in this browser. Export to a JSON file to keep them safe or move them to another device.</p>
+      <div class="row">
+        <button class="quiet-button" id="export-btn" type="button">Export JSON</button>
+        <button class="quiet-button" id="copy-btn" type="button">Copy JSON</button>
+        <label class="quiet-button" style="display:inline-flex;align-items:center;cursor:pointer">Import JSON<input id="import-input" type="file" accept="application/json,.json" hidden></label>
+      </div>
+      <p class="feedback" id="backup-msg"></p>
+    </section>`;
+  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-fam]')) b.onclick = () => {
+    selectedFamily = b.dataset.fam as FamilyId;
+    renderProgress();
+  };
+  $('#practice-fam').onclick = () => {
+    showView('practice');
+    stopAll();
+    newExercise(selectedFamily!);
+  };
+  $('#export-btn').onclick = async () => {
+    const data = await store.exportAll(settings, skill);
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `piano-practice-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $('#backup-msg').textContent = 'Export started. If nothing downloads, use Copy JSON.';
+  };
+  $('#copy-btn').onclick = async () => {
+    const data = await store.exportAll(settings, skill);
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(data));
+      $('#backup-msg').textContent = 'Copied to the clipboard.';
+    } catch {
+      $('#backup-msg').textContent = 'Copy was blocked by the browser.';
+    }
+  };
+  ($('#import-input') as HTMLInputElement).onchange = async (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      await store.importAll(data);
+      await loadState();
+      $('#backup-msg').textContent = `Imported ${runs.length} runs.`;
+      renderProgress();
+    } catch (err) {
+      $('#backup-msg').textContent = `Import failed: ${String((err as Error).message ?? err)}`;
+    }
+  };
+}
+
+// ---------------------------------------------------------------- settings view
+
+let calib: { taps: number[]; clicks: number[] } | null = null;
+
+async function saveSettings() {
+  await store.setKV('settings', settings);
+}
+
+function renderSettings() {
+  const el = $('#view-settings');
+  const ins = midi.inputs();
+  const outs = midi.outputs();
+  const opt = (v: string, label: string, sel: string) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
+  el.innerHTML = `
+    <section class="panel">
+      <h2>Piano</h2>
+      <div class="form-grid">
+        <label class="field"><span>MIDI input</span>
+          <select id="s-in">${opt('all', 'All inputs', settings.inputId)}${ins.map((i) => opt(i.id, i.name ?? i.id, settings.inputId)).join('')}</select>
+          <small>${midi.status === 'unsupported' ? 'This browser has no Web MIDI. On iPad open the app in MIDIWeb Browser; on a Mac use Chrome or Edge. The on-screen and computer keyboard (A W S E D F …) still work.' : 'The FP-10 shows up as a USB or Bluetooth MIDI device.'}</small>
+        </label>
+        <label class="field"><span>Sound for “Listen”</span>
+          <select id="s-out">${opt('synth', 'Browser sound', settings.outputId)}${outs.map((o) => opt(o.id, `${o.name ?? o.id} (piano plays)`, settings.outputId)).join('')}</select>
+          <small>Pick the FP-10 to hear examples on the piano itself.</small>
+        </label>
+        <label class="field"><span>Metronome volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}"></label>
+        <div class="field"><span>Latency compensation</span>
+          <div class="row"><input id="s-lat" type="number" step="1" min="-200" max="300" value="${settings.latencyMs}" style="width:7rem"> <span>ms</span>
+          <button class="quiet-button" id="s-calib" type="button">Calibrate</button></div>
+          <small id="calib-msg">Subtracted from every note. Calibrate: tap any key exactly with 12 clicks.</small>
+        </div>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Practice</h2>
+      <div class="form-grid">
+        <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
+        <label class="field"><span>Pass mark</span>
+          <select id="s-pass">${[70, 75, 80, 85, 90].map((v) => opt(String(v), `${v} overall (and 90 % notes)`, String(settings.passThreshold))).join('')}</select>
+        </label>
+        <div class="field"><span>Exercise families in the mix</span>
+          <div class="checks">${FAMILIES.map((f) => `<label class="check"><input type="checkbox" data-en="${f.id}"${settings.enabled.includes(f.id) ? ' checked' : ''}> ${esc(f.name)}</label>`).join('')}</div>
+        </div>
+        <label class="field"><span>Theme</span>
+          <select id="s-theme">${opt('system', 'System', settings.theme)}${opt('light', 'Light', settings.theme)}${opt('dark', 'Dark', settings.theme)}</select>
+        </label>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Data</h2>
+      <p class="lead">Resetting deletes all runs and levels in this browser. Export first if you want to keep them.</p>
+      <button class="quiet-button" id="s-reset" type="button">Reset all data</button>
+      <span id="reset-confirm"></span>
+    </section>`;
+  ($('#s-in') as HTMLSelectElement).onchange = (e) => {
+    settings.inputId = (e.target as HTMLSelectElement).value;
+    midi.inputId = settings.inputId;
+    midi.bindInputs();
+    midiLabel();
+    void saveSettings();
+  };
+  ($('#s-out') as HTMLSelectElement).onchange = (e) => {
+    settings.outputId = (e.target as HTMLSelectElement).value;
+    midi.outputId = settings.outputId;
+    void saveSettings();
+  };
+  ($('#s-vol') as HTMLInputElement).oninput = (e) => {
+    settings.metronome = Number((e.target as HTMLInputElement).value);
+    void saveSettings();
+  };
+  ($('#s-lat') as HTMLInputElement).onchange = (e) => {
+    settings.latencyMs = Math.round(Number((e.target as HTMLInputElement).value) || 0);
+    void saveSettings();
+  };
+  ($('#s-hints') as HTMLInputElement).onchange = (e) => {
+    settings.hints = (e.target as HTMLInputElement).checked;
+    void saveSettings();
+  };
+  ($('#s-pass') as HTMLSelectElement).onchange = (e) => {
+    settings.passThreshold = Number((e.target as HTMLSelectElement).value);
+    void saveSettings();
+  };
+  ($('#s-theme') as HTMLSelectElement).onchange = (e) => {
+    settings.theme = (e.target as HTMLSelectElement).value as store.Settings['theme'];
+    setTheme(settings.theme);
+    void saveSettings();
+  };
+  for (const c of el.querySelectorAll<HTMLInputElement>('[data-en]')) {
+    c.onchange = () => {
+      const id = c.dataset.en as FamilyId;
+      settings.enabled = c.checked ? [...new Set([...settings.enabled, id])] : settings.enabled.filter((x) => x !== id);
+      if (!settings.enabled.length) {
+        settings.enabled = [id];
+        c.checked = true;
+      }
+      void saveSettings();
+    };
+  }
+  $('#s-calib').onclick = calibrate;
+  $('#s-reset').onclick = () => {
+    $('#reset-confirm').innerHTML = ' <button class="quiet-button" id="s-reset-yes" type="button" style="color:var(--danger)">Yes, delete everything</button>';
+    $('#s-reset-yes').onclick = async () => {
+      await store.clearAll();
+      await loadState();
+      renderSettings();
+      newExercise();
+    };
+  };
+}
+
+function calibrate() {
+  const ctx = audio.ensure();
+  audio.stopAll();
+  audio.volume = Math.max(0.4, settings.metronome);
+  const beat = 0.6;
+  const t0 = ctx.currentTime + 0.5;
+  const n = 12;
+  audio.clicks(t0, beat, 0, n, 4);
+  calib = { taps: [], clicks: Array.from({ length: n }, (_, i) => audio.perfAt(t0 + i * beat)) };
+  const msg = $('#calib-msg');
+  msg.textContent = 'Tap any key on every click…';
+  setTimeout(() => {
+    if (!calib) return;
+    const offs: number[] = [];
+    for (const tap of calib.taps) {
+      const c = calib.clicks.reduce((a, b) => (Math.abs(b - tap) < Math.abs(a - tap) ? b : a));
+      if (Math.abs(tap - c) < 250 && c >= calib.clicks[2]) offs.push(tap - c);
+    }
+    calib = null;
+    if (offs.length < 5) {
+      msg.textContent = 'Not enough taps arrived. Check MIDI and try again.';
+      return;
+    }
+    offs.sort((a, b) => a - b);
+    const med = Math.round(offs[Math.floor(offs.length / 2)]);
+    settings.latencyMs = med;
+    ($('#s-lat') as HTMLInputElement).value = String(med);
+    msg.textContent = `Measured ${med} ms from ${offs.length} taps. Saved.`;
+    void saveSettings();
+  }, (n * beat + 1) * 1000);
+}
+
+// ---------------------------------------------------------------- boot
+
+async function loadState() {
+  settings = await store.loadSettings();
+  skill = await store.loadSkill();
+  runs = await store.allRuns();
+  midi.inputId = settings.inputId;
+  midi.outputId = settings.outputId;
+  setTheme(settings.theme);
+}
+
+async function boot() {
+  await loadState();
+  practiceSkeleton();
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.onclick = () => showView(b.dataset.view!);
+  $('#midi-pill').onclick = () => showView('settings');
+  midi.on(onNote);
+  midi.onChange(() => {
+    midiLabel();
+    if (!$('#view-settings').hidden) renderSettings();
+  });
+  midiLabel();
+  void midi.init();
+  await loadNotationFonts();
+  newExercise();
+  let rt = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(rt);
+    rt = window.setTimeout(() => {
+      if (mode !== 'run' && mode !== 'countin' && !$('#view-practice').hidden) {
+        drawScore();
+        if (mode === 'try') showWaitGroup();
+      }
+    }, 200);
+  });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTheme(settings.theme));
+}
+
+void boot();
+
+// Small hook for automated browser checks.
+(window as unknown as { __pp: unknown }).__pp = {
+  newExercise,
+  startRun,
+  midi,
+  current: () => cur,
+  t0: () => t0Perf,
+  mode: () => mode,
+};

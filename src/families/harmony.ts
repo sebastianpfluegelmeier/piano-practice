@@ -1,0 +1,198 @@
+import { pick, weighted } from '../rng';
+import { keyDifficulty, keyLabel, makeKey, MAJOR_KEYS, type Key, type Quality, chordSymbol, pitch } from '../theory';
+import {
+  generateProgression, romanOf, rootOf, symbolOf, voice, chordPcs,
+  type Level, type VoicingStyle, type Voicing,
+} from '../harmony';
+import type { ChordLabel, ChordSlot } from '../types';
+import { type Family, Seq, sampleKey } from './common';
+
+const STYLE_D: Record<VoicingStyle, number> = { triad: 0, seventh: 0.5, shell: 0.6, rootless: 1.2, drop2: 1.0 };
+const STYLE_NAME: Record<VoicingStyle, string> = {
+  triad: 'triads, LH root',
+  seventh: '7th chords, LH root',
+  shell: 'shell voicings',
+  rootless: 'rootless A/B voicings',
+  drop2: 'drop-2 voicings',
+};
+
+function stylesFor(level: number): VoicingStyle[] {
+  if (level <= 1) return ['triad'];
+  if (level === 2) return ['seventh', 'shell'];
+  if (level === 3) return ['seventh', 'shell', 'rootless'];
+  return ['shell', 'rootless', 'drop2', 'seventh'];
+}
+
+// ---------------------------------------------------------------- Progressions
+
+interface ProgP {
+  key: Key;
+  level: Level;
+  style: VoicingStyle;
+  length: 4 | 8;
+  perBar: 1 | 2;
+  comp: boolean;
+  free: boolean;
+  seed: number;
+}
+
+export const progression: Family<ProgP> = {
+  id: 'progression',
+  name: 'Progressions',
+  category: 'Harmony',
+  blurb: 'Generated progressions, from I–IV–V to ii–V chains, tritone subs and Coltrane changes.',
+  sample(ctx) {
+    const { rng } = ctx;
+    const level = weighted(rng, [1, 2, 3, 4, 5].map((l) => ({ item: l as Level, w: 1 })));
+    const style = pick(rng, stylesFor(level));
+    const perBar = pick(rng, [1, 2] as const);
+    return {
+      key: sampleKey(ctx, level >= 3 && rng() < 0.3 ? ['minor'] : ['major']),
+      level,
+      style,
+      length: level <= 2 ? 4 : pick(rng, [4, 8] as const),
+      perBar,
+      comp: level >= 4 && perBar === 1 && style !== 'drop2' && rng() < 0.4,
+      free: level >= 2 && style !== 'triad' && rng() < 0.2,
+      seed: Math.floor(rng() * 1e9),
+    };
+  },
+  structural: (p) =>
+    0.6 + 0.7 * p.level + STYLE_D[p.style] + (p.comp ? 0.5 : 0) + (p.free ? 0.9 : 0) + keyDifficulty(p.key) * 0.5 + (p.length === 8 ? 0.2 : 0),
+  density: (p) => p.perBar / 4,
+  tempo: { ref: 0.35, slope: 1.3, min: 50, max: 200 },
+  build(p) {
+    // Derive a sub-rng from the stored seed so the chords are reproducible.
+    let s = p.seed >>> 0;
+    const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const chords = generateProgression(p.key, p.level, p.length, rng);
+    const seq = new Seq();
+    const labels: ChordLabel[] = [];
+    const slots: ChordSlot[] = [];
+    const dur = 4 / p.perBar;
+    let prev: Voicing | null = null;
+    chords.forEach((c, i) => {
+      const beat = i * dur;
+      const root = rootOf(p.key, c);
+      labels.push({ beat, text: symbolOf(p.key, c), roman: romanOf(p.key, c) });
+      if (p.free) {
+        const { required, allowed } = chordPcs(root, c.quality);
+        slots.push({ beat, dur, root, quality: c.quality, required, allowed });
+        return;
+      }
+      const v = voice(root, c.quality, p.style, prev);
+      prev = v;
+      seq.chord('L', v.lh, beat, dur);
+      if (p.comp) {
+        seq.chord('R', v.rh, beat, 1.5, { art: 'normal' });
+        seq.chord('R', v.rh, beat + 1.5, 0.5, { art: 'staccato', accent: true });
+      } else {
+        seq.chord('R', v.rh, beat, dur);
+      }
+    });
+    const bars = Math.ceil((chords.length * dur) / 4);
+    return {
+      title: `Progression · level ${p.level}`,
+      subtitle: `${keyLabel(p.key)} · ${p.free ? 'your own voicings' : STYLE_NAME[p.style]}${p.comp ? ' · Charleston comping' : ''}`,
+      instructions: p.free
+        ? 'Only the symbols are given. Voice each chord yourself: 3rd and 7th (plus written tensions) must be there, anything else must belong to the chord.'
+        : 'Play each voicing exactly as written, all notes of a chord together, on the beat. Notice how little the voices move.',
+      params: { level: p.level, style: p.style, length: p.length, perBar: p.perBar, comp: p.comp, free: p.free, seed: p.seed },
+      key: p.key,
+      beatsPerBar: 4,
+      totalBeats: bars * 4,
+      events: seq.events,
+      slots: p.free ? slots : undefined,
+      labels,
+      dynamics: 'even',
+    };
+  },
+};
+
+// ---------------------------------------------------------------- Chord drill
+
+const TIERS: Quality[][] = [
+  ['maj', 'min'],
+  ['maj', 'min', 'dim', 'aug'],
+  ['maj7', 'm7', 'dom7', 'm7b5'],
+  ['maj7', 'm7', 'dom7', 'm7b5', 'dim7', 'm6', 'maj6'],
+  ['maj9', 'm9', 'dom9', 'dom13', 'dom7b9', 'alt', 'm7b5'],
+];
+
+interface ChordP {
+  tier: 1 | 2 | 3 | 4 | 5;
+  style: VoicingStyle;
+  inversion: 'root' | 'led';
+  perBar: 1 | 2;
+  free: boolean;
+  seed: number;
+}
+
+export const chords: Family<ChordP> = {
+  id: 'chords',
+  name: 'Chord voicings',
+  category: 'Harmony',
+  blurb: 'Random chords with explicit voicings, from triads to altered dominants.',
+  sample(ctx) {
+    const { rng } = ctx;
+    const tier = pick(rng, [1, 2, 3, 4, 5] as const);
+    const style: VoicingStyle = tier <= 2 ? 'triad' : pick(rng, tier === 3 ? ['seventh', 'shell', 'rootless'] as VoicingStyle[] : ['shell', 'rootless', 'drop2'] as VoicingStyle[]);
+    return {
+      tier,
+      style,
+      inversion: style === 'triad' || style === 'seventh' ? pick(rng, ['root', 'led'] as const) : 'led',
+      perBar: pick(rng, [1, 2] as const),
+      free: tier >= 3 && style !== 'triad' && rng() < 0.2,
+      seed: Math.floor(rng() * 1e9),
+    };
+  },
+  structural: (p) => 0.8 + 0.5 * p.tier + STYLE_D[p.style] + (p.inversion === 'led' ? 0.4 : 0) + (p.free ? 0.9 : 0),
+  density: (p) => p.perBar / 4,
+  tempo: { ref: 0.35, slope: 1.3, min: 40, max: 180 },
+  build(p) {
+    let s = p.seed >>> 0;
+    const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const seq = new Seq();
+    const labels: ChordLabel[] = [];
+    const slots: ChordSlot[] = [];
+    const count = 8;
+    const dur = 4 / p.perBar;
+    let prev: Voicing | null = null;
+    let lastRoot = '';
+    for (let i = 0; i < count; i++) {
+      let rootName = pick(rng, MAJOR_KEYS);
+      while (rootName === lastRoot) rootName = pick(rng, MAJOR_KEYS);
+      lastRoot = rootName;
+      const root = pitch(rootName);
+      const q = pick(rng, TIERS[p.tier - 1]);
+      const beat = i * dur;
+      labels.push({ beat, text: chordSymbol(root, q) });
+      if (p.free) {
+        const { required, allowed } = chordPcs(root, q);
+        slots.push({ beat, dur, root, quality: q, required, allowed });
+        continue;
+      }
+      const v = voice(root, q, p.style, p.inversion === 'root' ? null : prev, p.inversion === 'root' ? { inversion: 0 } : {});
+      prev = v;
+      seq.chord('L', v.lh, beat, dur);
+      seq.chord('R', v.rh, beat, dur);
+    }
+    return {
+      title: 'Chord voicings',
+      subtitle: `${p.free ? 'your own voicings' : STYLE_NAME[p.style]}${p.inversion === 'root' ? ' · root position' : p.style === 'triad' || p.style === 'seventh' ? ' · closest inversion' : ''}`,
+      instructions: p.free
+        ? 'Voice each symbol yourself on the downbeat. 3rd and 7th (plus written tensions) are required.'
+        : 'Read the voicing, place both hands, play exactly on the beat. Look ahead to the next chord while holding this one.',
+      params: { tier: p.tier, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed },
+      key: makeKey('C', 'major'),
+      beatsPerBar: 4,
+      totalBeats: Math.ceil((count * dur) / 4) * 4,
+      events: seq.events,
+      slots: p.free ? slots : undefined,
+      labels,
+      dynamics: 'even',
+    };
+  },
+};
+
+export const HARMONY: Family[] = [chords, progression];

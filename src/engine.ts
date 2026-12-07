@@ -1,0 +1,87 @@
+import type { Exercise, FamilyId } from './types';
+import type { Ctx, Family } from './families/common';
+import { TECHNIQUE } from './families/technique';
+import { HARMONY } from './families/harmony';
+import { RHYTHM_FAMILIES } from './families/rhythm';
+import { makeRng } from './rng';
+
+export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES];
+
+export function familyById(id: FamilyId): Family {
+  const f = FAMILIES.find((x) => x.id === id);
+  if (!f) throw new Error(`unknown family ${id}`);
+  return f;
+}
+
+export function tempoDifficulty(f: Family, p: unknown, bpm: number): number {
+  const nps = (bpm / 60) * f.density(p);
+  return f.tempo.slope * Math.log2(nps / f.tempo.ref);
+}
+
+export function bpmFor(f: Family, p: unknown, td: number): number {
+  const raw = (60 * f.tempo.ref * 2 ** (td / f.tempo.slope)) / f.density(p);
+  const step = raw < 80 ? 2 : 4;
+  return Math.min(f.tempo.max, Math.max(f.tempo.min, Math.round(raw / step) * step));
+}
+
+export function buildExercise(f: Family, p: unknown, bpm: number, seed: number): Exercise {
+  const built = f.build(p, bpm);
+  const structural = f.structural(p);
+  return {
+    ...built,
+    family: f.id,
+    seed,
+    bpm,
+    structural,
+    difficulty: structural + tempoDifficulty(f, p, bpm),
+  };
+}
+
+export interface Generated {
+  exercise: Exercise;
+  params: unknown;
+}
+
+/**
+ * Sample random variants of a family and pick one whose difficulty lands near `target`.
+ * Structure (key, pattern, hands…) is random; tempo is solved for so that the total fits.
+ */
+export function generate(f: Family, target: number, seed: number, keyWeight: Ctx['keyWeight'] = () => 1): Generated {
+  const rng = makeRng(seed);
+  const ctx: Ctx = { rng, keyWeight };
+  type Cand = { p: unknown; s: number; lo: number; hi: number };
+  const cands: Cand[] = [];
+  for (let i = 0; i < 40; i++) {
+    const p = f.sample(ctx);
+    const s = f.structural(p);
+    cands.push({ p, s, lo: s + tempoDifficulty(f, p, f.tempo.min), hi: s + tempoDifficulty(f, p, f.tempo.max) });
+  }
+  const feasible = cands.filter((c) => c.lo <= target + 0.25 && c.hi >= target - 0.25);
+  let chosen: Cand;
+  if (feasible.length) {
+    // Prefer structures that leave a moderate tempo component (not crawling, not racing).
+    const ws = feasible.map((c) => Math.exp(-((target - c.s - 0.3) ** 2) / 0.9));
+    let r = rng() * ws.reduce((a, b) => a + b, 0);
+    chosen = feasible[feasible.length - 1];
+    for (let i = 0; i < feasible.length; i++) {
+      r -= ws[i];
+      if (r <= 0) {
+        chosen = feasible[i];
+        break;
+      }
+    }
+  } else {
+    chosen = cands.reduce((a, b) => {
+      const da = target < a.lo ? a.lo - target : target > a.hi ? target - a.hi : 0;
+      const db = target < b.lo ? b.lo - target : target > b.hi ? target - b.hi : 0;
+      return db < da ? b : a;
+    });
+  }
+  const bpm = bpmFor(f, chosen.p, target - chosen.s);
+  return { exercise: buildExercise(f, chosen.p, bpm, seed), params: chosen.p };
+}
+
+/** Same structure, different tempo (used for "slower" / "faster" retries). */
+export function retempo(f: Family, p: unknown, bpm: number, seed: number): Exercise {
+  return buildExercise(f, p, Math.min(f.tempo.max, Math.max(f.tempo.min, bpm)), seed);
+}

@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { FAMILIES, generate } from '../src/engine';
+import { scoreRun } from '../src/scoring';
+import type { Exercise, PlayedNote } from '../src/types';
+import { generateProgression, symbolOf, romanOf } from '../src/harmony';
+import { makeKey, scaleDegree, pitchName, midiOf, stackUp, pitch } from '../src/theory';
+import { makeRng } from '../src/rng';
+
+function perfect(ex: Exercise, jitter = 0, rng = Math.random): PlayedNote[] {
+  const beatMs = 60000 / ex.bpm;
+  return ex.events.map((e) => {
+    const on = e.beat * beatMs + (rng() - 0.5) * jitter;
+    const len = e.art === 'staccato' ? e.dur * beatMs * 0.4 : e.art === 'legato' ? e.dur * beatMs + 20 : e.dur * beatMs * 0.95;
+    return { midi: e.midi, vel: Math.round(70 * (e.level ?? 1)), on, off: on + len };
+  });
+}
+
+describe('theory', () => {
+  it('spells scales correctly', () => {
+    const eb = makeKey('Eb', 'major');
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((d) => pitchName(scaleDegree(eb.tonic, 'major', d, 4)))).toEqual(['E♭', 'F', 'G', 'A♭', 'B♭', 'C', 'D', 'E♭']);
+    const gs = makeKey('G#', 'minor');
+    expect(pitchName(scaleDegree(gs.tonic, 'harmonicMinor', 6, 4))).toBe('F𝄪');
+    expect(midiOf(scaleDegree(eb.tonic, 'major', -1, 4))).toBe(62);
+  });
+  it('stacks rootless voicings upward', () => {
+    const ps = stackUp(pitch('D'), ['m7', 'M9', 'm3', 'P5'], 3);
+    expect(ps.map((p) => pitchName(p, true))).toEqual(['C4', 'E4', 'F4', 'A4']);
+  });
+});
+
+describe('progressions', () => {
+  it('generates resolving progressions at every level', () => {
+    for (const level of [1, 2, 3, 4, 5] as const) {
+      for (let s = 0; s < 30; s++) {
+        const key = makeKey(['C', 'F', 'Bb', 'E'][s % 4], 'major');
+        const ch = generateProgression(key, level, 8, makeRng(s * 7 + level));
+        expect(ch.length).toBeGreaterThan(1);
+        expect(ch[ch.length - 1].deg).toBe(0);
+        ch.forEach((c) => {
+          expect(symbolOf(key, c)).not.toMatch(/\?/);
+          expect(romanOf(key, c).length).toBeGreaterThan(0);
+        });
+      }
+    }
+  });
+  it('makes a ii–V–I at level 2 eventually', () => {
+    const key = makeKey('C', 'major');
+    const seen = new Set<string>();
+    for (let s = 0; s < 200; s++) seen.add(generateProgression(key, 2, 3, makeRng(s)).map((c) => symbolOf(key, c)).join(' '));
+    expect([...seen].some((x) => /^Dm7 G7 C(maj7|6)$/.test(x))).toBe(true);
+  });
+});
+
+describe('families', () => {
+  for (const f of FAMILIES) {
+    it(`${f.id} builds valid exercises`, () => {
+      for (let i = 0; i < 25; i++) {
+        const target = 1 + (i % 8);
+        const { exercise: ex } = generate(f, target, 1000 + i);
+        expect(ex.totalBeats % ex.beatsPerBar).toBe(0);
+        expect(ex.bpm).toBeGreaterThanOrEqual(f.tempo.min);
+        expect(ex.bpm).toBeLessThanOrEqual(f.tempo.max);
+        if (ex.slots) {
+          expect(ex.slots.length).toBeGreaterThan(0);
+          continue;
+        }
+        expect(ex.events.length).toBeGreaterThan(0);
+        for (const e of ex.events) {
+          expect(e.dur).toBeGreaterThan(0);
+          expect(e.beat + e.dur).toBeLessThanOrEqual(ex.totalBeats + 1e-6);
+          expect(e.midi).toBeGreaterThanOrEqual(21);
+          expect(e.midi).toBeLessThanOrEqual(108);
+          expect(Math.abs(e.pitch.acc)).toBeLessThanOrEqual(2);
+        }
+        // Within a lane (hand+voice), onsets must not overlap previous notes, and chord-mates share a duration.
+        for (const hand of ['R', 'L']) {
+          for (const voice of [0, 1]) {
+            const lane = ex.events.filter((e) => e.hand === hand && e.voice === voice).sort((a, b) => a.beat - b.beat);
+            for (let k = 1; k < lane.length; k++) {
+              const a = lane[k - 1];
+              const b = lane[k];
+              if (Math.abs(a.beat - b.beat) < 1e-6) expect(Math.abs(a.dur - b.dur)).toBeLessThan(1e-6);
+              else expect(b.beat).toBeGreaterThanOrEqual(a.beat + a.dur - 1e-6);
+            }
+          }
+        }
+      }
+    });
+    it(`${f.id} scores a clean performance high and nothing low`, () => {
+      const { exercise: ex } = generate(f, 3, 42);
+      const rng = makeRng(9);
+      if (ex.slots) return;
+      const good = scoreRun(ex, perfect(ex, 10, rng));
+      expect(good.scores.notes).toBe(100);
+      expect(good.scores.overall).toBeGreaterThanOrEqual(90);
+      const none = scoreRun(ex, []);
+      expect(none.scores.overall).toBeLessThan(30);
+      expect(none.scores.passed).toBe(false);
+    });
+  }
+});
+
+describe('scoring', () => {
+  it('detects dragging and uneven dynamics', () => {
+    const f = FAMILIES.find((x) => x.id === 'scale')!;
+    const { exercise: ex } = generate(f, 2, 7);
+    const count = { R: 0, L: 0 };
+    const played = perfect(ex).map((p, i) => ({ ...p, on: p.on + 70, vel: count[ex.events[i].hand]++ % 2 ? 40 : 100 }));
+    const out = scoreRun(ex, played);
+    expect(out.scores.tendencyMs).toBeGreaterThan(50);
+    expect(out.scores.dynamics!).toBeLessThan(30);
+  });
+});

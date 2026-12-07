@@ -1,0 +1,46 @@
+# Piano Practice
+
+Adaptive piano practice in the browser, driven by MIDI from a digital piano (built for a Roland FP-10).
+
+The app hands you one random exercise at a time, aimed slightly above your current level. You try it at your own pace, then play it against a metronome. The run is scored from the MIDI data and your level goes up or down.
+
+## Exercise families
+
+**Technique** (after Jason Peterson's "top 10 daily exercises"):
+scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 4, thumb-under drills, legato thirds, wrist ricochet sixths, octave scales, trills per finger pair, wrist rotation, finger independence, two-note slurs.
+
+**Harmony**: chord voicings (triads → shells, rootless A/B, drop-2, altered dominants) and procedurally generated progressions. Progressions are built backwards from the tonic: each chord gets a "preparer" (diatonic fifth, ii of a dominant, secondary dominant, tritone sub, backdoor, Coltrane, chromatic ii–V) depending on the level, then voiced with minimal voice movement. In free-voicing mode only chord symbols are shown and any voicing with the right guide tones counts.
+
+**Rhythm / coordination**: rhythm reading over a steady LH pulse, polyrhythms (3:2, 4:3), and LH accompaniment patterns (Alberti, stride, waltz…) under a generated RH melody.
+
+## Difficulty and progression
+
+Every family has a rating. An exercise's difficulty = structural part (pattern, hands, key, articulation, voicing style…) + tempo part (log of notes per second). The generator samples random variants and solves for the tempo that lands the total near `rating + 0.3`. After a run, the rating moves Elo-style: `rating += 0.6 · (outcome − expected)`. Weak or rarely practised keys are picked more often.
+
+## Scoring
+
+- **Notes**: expected notes matched to played notes (window = half the distance to the next same-pitch note), minus extras.
+- **Timing**: mean absolute deviation from the grid, tolerance scaled to the subdivision; reports rushing/dragging and hand sync.
+- **Dynamics**: velocity consistency (coefficient of variation) by default; exercises with a target shape (accents, slurs, crescendo) are scored by correlation with that shape.
+- **Articulation**: legato overlap, staccato length, held notes staying down.
+
+Pass = overall ≥ 80 (configurable) and ≥ 90 % notes.
+
+## Running on an iPad
+
+iPadOS browsers have no Web MIDI. Open the app in **MIDIWeb Browser** (free, App Store), connect the FP-10 by USB-C ↔ USB-B cable or Bluetooth MIDI. On a Mac, Chrome or Edge work directly.
+
+Without a piano you can still click the on-screen keyboard or use the computer keyboard (A W S E D F T G Y H U J K, X/C = octave up/down).
+
+## Development
+
+```sh
+npm ci --legacy-peer-deps
+npm run dev      # local dev server
+npm test         # engine, theory and scoring tests
+npm run build    # production build into dist/
+```
+
+Pushing to `main` deploys to GitHub Pages via `.github/workflows/pages.yml`.
+
+Data (runs, levels, settings) lives in the browser's IndexedDB. Export/import JSON from the Progress tab.

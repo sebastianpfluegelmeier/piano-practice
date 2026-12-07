@@ -1,0 +1,370 @@
+// Grand-staff rendering with VexFlow, with a map from exercise events to SVG elements.
+import {
+  Renderer, Stave, StaveNote, Voice, Formatter, Accidental, Beam, Tuplet, StaveConnector, StaveTie,
+  Articulation, Annotation, GhostNote, Fraction, BarlineType, Dot, type StemmableNote, type Tickable,
+} from 'vexflow/bravura';
+import type { Exercise, Hand, NoteEvent } from './types';
+import { vfKey, vfKeySpec, keyAccidentals } from './theory';
+
+export interface Rendered {
+  /** SVG elements for each event index (or slot index in free-voicing mode). */
+  els: Map<number, Element>;
+  /** Cursor anchors: x position and system for each distinct onset beat. */
+  anchors: { beat: number; x: number; sys: number }[];
+  systems: { top: number; height: number; startBeat: number; endBeat: number }[];
+  svg: SVGSVGElement;
+}
+
+let fontsReady: Promise<void> | null = null;
+export function loadNotationFonts(): Promise<void> {
+  // The bravura entry embeds the fonts; just wait until the browser has them.
+  fontsReady ??= Promise.race([
+    Promise.all([document.fonts.load('30px Bravura'), document.fonts.load('12px Academico')]).then(() => undefined),
+    new Promise<void>((r) => setTimeout(r, 3000)),
+  ]).catch(() => undefined);
+  return fontsReady;
+}
+
+const DURS: [number, string, number][] = [
+  [4, 'w', 0], [3, 'h', 1], [2, 'h', 0], [1.5, 'q', 1], [1, 'q', 0], [0.75, '8', 1], [0.5, '8', 0],
+  [0.375, '16', 1], [0.25, '16', 0], [0.125, '32', 0],
+];
+const EPS = 1e-4;
+
+function split(beats: number): [string, number][] {
+  const out: [string, number][] = [];
+  let left = beats;
+  let guard = 0;
+  while (left > EPS && guard++ < 12) {
+    const d = DURS.find(([b]) => b <= left + EPS);
+    if (!d) break;
+    out.push([d[1], d[2]]);
+    left -= d[0];
+  }
+  return out;
+}
+
+/** Split a duration so pieces don't hide a beat: e.g. 1.5 starting off-beat → 0.5 + 1. */
+function splitAt(start: number, beats: number): [string, number][] {
+  const frac = start - Math.floor(start + EPS);
+  if (frac > EPS && beats > 1 - frac + EPS && ![0.75, 1.5, 3].some((x) => Math.abs(x - beats) < EPS)) {
+    return [...split(1 - frac), ...split(beats - (1 - frac))];
+  }
+  return split(beats);
+}
+
+interface Group {
+  beat: number;
+  dur: number;
+  idx: number[];
+  evs: NoteEvent[];
+}
+
+function groupsOf(events: { e: NoteEvent; i: number }[]): Group[] {
+  const map = new Map<number, Group>();
+  for (const { e, i } of events) {
+    const k = Math.round(e.beat * 1e4);
+    const g = map.get(k) ?? { beat: e.beat, dur: e.dur, idx: [], evs: [] };
+    g.idx.push(i);
+    g.evs.push(e);
+    g.dur = Math.max(g.dur, e.dur);
+    map.set(k, g);
+  }
+  return [...map.values()].sort((a, b) => a.beat - b.beat);
+}
+
+interface Built {
+  notes: Tickable[];
+  beamable: StemmableNote[];
+  tuplets: Tuplet[];
+  ties: [StaveNote, StaveNote][];
+  owners: { note: StaveNote; idx: number[]; beat: number }[];
+}
+
+function buildVoice(
+  groups: Group[], m0: number, m1: number, clef: 'treble' | 'bass', voice: 0 | 1, hand: Hand, fill: 'rest' | 'ghost', multi: boolean,
+): Built {
+  const notes: Tickable[] = [];
+  const beamable: StemmableNote[] = [];
+  const tuplets: Tuplet[] = [];
+  const ties: [StaveNote, StaveNote][] = [];
+  const owners: Built['owners'] = [];
+  const restKey = clef === 'treble' ? (voice === 1 ? 'e/4' : 'b/4') : voice === 1 ? 'f/2' : 'd/3';
+  const stem = voice === 1 ? -1 : 1;
+  const pad = (from: number, to: number) => {
+    if (to - from <= EPS) return;
+    for (const [d, dots] of splitAt(from - m0, to - from)) {
+      const n = fill === 'ghost' ? new GhostNote({ duration: d, dots }) : new StaveNote({ keys: [restKey], duration: d + 'r', dots, clef });
+      if (dots && n instanceof StaveNote) Dot.buildAndAttach([n], { all: true });
+      notes.push(n);
+    }
+  };
+  const mk = (g: Group, d: string, dots: number) => {
+    const keys = [...g.evs].sort((a, b) => a.midi - b.midi).map((e) => vfKey(e.pitch));
+    const n = new StaveNote(multi ? { keys, duration: d, dots, clef, stemDirection: stem } : { keys, duration: d, dots, clef, autoStem: true });
+    if (dots) Dot.buildAndAttach([n], { all: true });
+    return n;
+  };
+  const decorate = (sn: StaveNote, g: Group) => {
+    const e0 = g.evs[0];
+    if (e0.art === 'staccato') sn.addModifier(new Articulation('a.').setPosition(voice === 1 ? 4 : 3), 0);
+    if (e0.accent) sn.addModifier(new Articulation('a>').setPosition(voice === 1 ? 4 : 3), 0);
+    if (e0.finger && g.evs.length === 1) {
+      const a = new Annotation(String(e0.finger));
+      a.setFont('Academico', 11);
+      a.setVerticalJustification(hand === 'R' && voice === 0 ? 'top' : 'bottom');
+      sn.addModifier(a, 0);
+    }
+  };
+  let cur = m0;
+  let k = 0;
+  while (k < groups.length) {
+    const g = groups[k];
+    pad(cur, g.beat);
+    const e0 = g.evs[0];
+    if (e0.tuplet) {
+      const tid = e0.tuplet.id;
+      const run: Group[] = [];
+      while (k < groups.length && groups[k].evs[0].tuplet?.id === tid) run.push(groups[k++]);
+      const { n, span } = e0.tuplet;
+      const normal = 2 ** Math.floor(Math.log2(n));
+      const disp = split(span / normal)[0];
+      const tn = run.map((rg) => {
+        const sn = mk(rg, disp[0], 0);
+        decorate(sn, rg);
+        owners.push({ note: sn, idx: rg.idx, beat: rg.beat });
+        return sn;
+      });
+      const tp = new Tuplet(tn, { numNotes: n, notesOccupied: normal, bracketed: false, ratioed: false });
+      (tp as Tuplet & { _label?: string })._label = String(n);
+      tuplets.push(tp);
+      notes.push(...tn);
+      beamable.push(...tn);
+      cur = run[0].beat + span;
+      continue;
+    }
+    const end = Math.min(g.beat + g.dur, m1, k + 1 < groups.length ? groups[k + 1].beat : m1);
+    const pieces = splitAt(g.beat - m0, end - g.beat);
+    let prev: StaveNote | null = null;
+    pieces.forEach(([d, dots], pi) => {
+      const sn = mk(g, d, dots);
+      if (pi === 0) {
+        owners.push({ note: sn, idx: g.idx, beat: g.beat });
+        decorate(sn, g);
+      }
+      if (prev) ties.push([prev, sn]);
+      prev = sn;
+      notes.push(sn);
+      beamable.push(sn);
+    });
+    cur = end;
+    k++;
+  }
+  pad(cur, m1);
+  return { notes, beamable, tuplets, ties, owners };
+}
+
+const diatonic = (e: NoteEvent) => e.pitch.octave * 7 + e.pitch.letter;
+
+export function renderScore(container: HTMLElement, ex: Exercise, width: number): Rendered {
+  container.innerHTML = '';
+  const bpb = ex.beatsPerBar;
+  const bars = Math.round(ex.totalBeats / bpb);
+  const hands: Hand[] = ex.slots ? ['R', 'L'] : (['R', 'L'] as Hand[]).filter((h) => ex.events.some((e) => e.hand === h));
+  const indexed = ex.events.map((e, i) => ({ e, i }));
+  const R = indexed.filter((x) => x.e.hand === 'R');
+  const L = indexed.filter((x) => x.e.hand === 'L');
+
+  // Vertical room for ledger lines.
+  const led = (n: number) => Math.max(0, Math.ceil(n / 2)) * 10;
+  const topLed = R.length ? led(Math.max(...R.map((x) => diatonic(x.e))) - 38) : L.length ? led(Math.max(...L.map((x) => diatonic(x.e))) - 26) : 0;
+  const topPad = 40 + topLed + (ex.labels ? 16 : 0);
+  const midGap = 76 + (R.length ? led(30 - Math.min(...R.map((x) => diatonic(x.e)))) : 0) + (L.length ? led(Math.max(...L.map((x) => diatonic(x.e))) - 26) : 0);
+  const botLed = L.length ? led(18 - Math.min(...L.map((x) => diatonic(x.e)))) : R.length ? led(30 - Math.min(...R.map((x) => diatonic(x.e)))) : 0;
+  const botPad = 40 + botLed + (ex.labels?.some((l) => l.roman) ? 14 : 0);
+  const staffH = 40;
+  const sysH = topPad + staffH + (hands.length === 2 ? midGap + staffH : 0) + botPad;
+
+  // Horizontal layout: measure widths from note density.
+  const onsetsIn = (m: number) => {
+    const s = new Set(ex.events.filter((e) => e.beat >= m * bpb - EPS && e.beat < (m + 1) * bpb - EPS).map((e) => Math.round(e.beat * 1e3)));
+    return Math.max(1, s.size);
+  };
+  const headW = 70 + 9 * keyAccidentals(ex.key);
+  const left = 14;
+  const usable = width - left - 10;
+  const systems: number[][] = [];
+  let row: number[] = [];
+  let rowW = headW;
+  for (let m = 0; m < bars; m++) {
+    const w = Math.max(120, 30 + onsetsIn(m) * 26);
+    if (row.length && rowW + w > usable) {
+      systems.push(row);
+      row = [];
+      rowW = headW;
+    }
+    row.push(m);
+    rowW += w;
+  }
+  if (row.length) systems.push(row);
+
+  const renderer = new Renderer(container as HTMLDivElement, Renderer.Backends.SVG);
+  const totalH = systems.length * sysH + 10;
+  renderer.resize(width, totalH);
+  const ctx = renderer.getContext();
+  const svg = container.querySelector('svg') as SVGSVGElement;
+  svg.setAttribute('viewBox', `0 0 ${width} ${totalH}`);
+  svg.removeAttribute('width');
+  svg.removeAttribute('height');
+  svg.classList.add('score-svg');
+
+  const els = new Map<number, Element>();
+  const anchors: Rendered['anchors'] = [];
+  const sysInfo: Rendered['systems'] = [];
+  const keySpec = vfKeySpec(ex.key);
+  const laneGroups = (list: typeof R, voice: 0 | 1, m0: number, m1: number) =>
+    groupsOf(list.filter((x) => x.e.voice === voice && x.e.beat >= m0 - EPS && x.e.beat < m1 - EPS));
+  const tupletNums: { x: number; y: number; text: string }[] = [];
+  const labelPos: { beat: number; x: number; y: number; text: string; roman?: string; ry: number; idx: number }[] = [];
+
+  systems.forEach((ms, si) => {
+    const y0 = si * sysH + topPad;
+    const yB = y0 + staffH + midGap;
+    // distribute width proportionally
+    const raw = ms.map((m) => Math.max(120, 30 + onsetsIn(m) * 26));
+    const rawSum = raw.reduce((a, b) => a + b, 0);
+    const scale = si === systems.length - 1 && ms.length < (systems[0]?.length ?? 1) ? Math.min(1.4, (usable - headW) / rawSum) : (usable - headW) / rawSum;
+    let x = left;
+    sysInfo.push({ top: si * sysH, height: sysH, startBeat: ms[0] * bpb, endBeat: (ms[ms.length - 1] + 1) * bpb });
+    ms.forEach((m, mi) => {
+      const w = raw[mi] * scale + (mi === 0 ? headW : 0);
+      const m0 = m * bpb;
+      const m1 = m0 + bpb;
+      const staves: Partial<Record<Hand, Stave>> = {};
+      for (const h of hands) {
+        const st = new Stave(x, h === 'R' || hands.length === 1 ? y0 : yB, w, { spaceAboveStaffLn: 0, spaceBelowStaffLn: 0 });
+        const clef = h === 'R' ? 'treble' : 'bass';
+        if (mi === 0) {
+          st.addClef(clef).addKeySignature(keySpec);
+          if (si === 0) st.addTimeSignature(`${bpb}/4`);
+        }
+        if (m === bars - 1) st.setEndBarType(BarlineType.END);
+        staves[h] = st;
+      }
+      const startX = Math.max(...Object.values(staves).map((s) => s!.getNoteStartX()));
+      for (const s of Object.values(staves)) s!.setNoteStartX(startX);
+      for (const s of Object.values(staves)) s!.setContext(ctx).draw();
+      if (hands.length === 2) {
+        if (mi === 0) {
+          new StaveConnector(staves.R!, staves.L!).setType('brace').setContext(ctx).draw();
+          new StaveConnector(staves.R!, staves.L!).setType('singleLeft').setContext(ctx).draw();
+        }
+        new StaveConnector(staves.R!, staves.L!).setType(m === bars - 1 ? 'boldDoubleRight' : 'singleRight').setContext(ctx).draw();
+      }
+
+      const allVoices: Voice[] = [];
+      const perStave: { st: Stave; voices: Voice[]; built: Built[] }[] = [];
+      for (const h of hands) {
+        const list = h === 'R' ? R : L;
+        const clef = h === 'R' ? 'treble' : 'bass';
+        const has1 = list.some((x) => x.e.voice === 1);
+        const voices: Voice[] = [];
+        const builtList: Built[] = [];
+        for (const v of (has1 ? [0, 1] : [0]) as (0 | 1)[]) {
+          const groups = laneGroups(list, v, m0, m1);
+          let b: Built;
+          if (!groups.length && v === 0) {
+            const n = ex.slots ? new GhostNote({ duration: 'w' }) : new StaveNote({ keys: [clef === 'treble' ? 'b/4' : 'd/3'], duration: 'wr', clef, alignCenter: true });
+            b = { notes: [n], beamable: [], tuplets: [], ties: [], owners: [] };
+          } else b = buildVoice(groups, m0, m1, clef, v, h, v === 1 ? 'ghost' : 'rest', has1);
+          const voice = new Voice({ numBeats: bpb, beatValue: 4 }).setMode(Voice.Mode.SOFT);
+          voice.addTickables(b.notes);
+          voices.push(voice);
+          builtList.push(b);
+        }
+        try {
+          Accidental.applyAccidentals(voices, keySpec);
+        } catch {
+          /* fall back to no automatic accidentals */
+        }
+        perStave.push({ st: staves[h]!, voices, built: builtList });
+        allVoices.push(...voices);
+      }
+      const fmt = new Formatter();
+      for (const ps of perStave) fmt.joinVoices(ps.voices);
+      const noteW = x + w - startX - 14;
+      fmt.format(allVoices, Math.max(40, noteW));
+      for (const ps of perStave) {
+        ps.built.forEach((b, bi) => {
+          const beams = Beam.generateBeams(b.beamable.filter((n) => !(n as StaveNote).isRest?.()), {
+            groups: [new Fraction(1, 4)],
+            maintainStemDirections: ps.built.length > 1,
+            stemDirection: ps.built.length > 1 ? (bi === 1 ? -1 : 1) : undefined,
+          });
+          ps.voices[bi].draw(ctx, ps.st);
+          beams.forEach((bm) => bm.setContext(ctx).draw());
+          for (const t of b.tuplets) {
+            const ns = t.getNotes() as StaveNote[];
+            const xs = ns.map((q) => q.getAbsoluteX());
+            const up = bi === 0;
+            let yy = up ? Infinity : -Infinity;
+            for (const q of ns) {
+              const ys = q.getYs();
+              const dir = q.getStemDirection();
+              if (up) yy = Math.min(yy, dir === 1 ? Math.min(...ys) - 38 : Math.min(...ys) - 12);
+              else yy = Math.max(yy, dir === -1 ? Math.max(...ys) + 44 : Math.max(...ys) + 22);
+            }
+            yy = up ? Math.min(yy, ps.st.getYForLine(0) - 8) : Math.max(yy, ps.st.getYForLine(4) + 22);
+            tupletNums.push({ x: (Math.min(...xs) + Math.max(...xs)) / 2 + 5, y: yy, text: (t as Tuplet & { _label?: string })._label ?? '3' });
+          }
+          b.ties.forEach(([a, c]) => new StaveTie({ firstNote: a, lastNote: c, firstIndexes: a.getKeys().map((_, i) => i), lastIndexes: c.getKeys().map((_, i) => i) }).setContext(ctx).draw());
+          for (const o of b.owners) {
+            const el = o.note.getSVGElement();
+            if (el) for (const i of o.idx) els.set(i, el);
+            anchors.push({ beat: o.beat, x: o.note.getAbsoluteX(), sys: si });
+          }
+        });
+      }
+      // Chord labels in this measure.
+      for (const [li, l] of (ex.labels ?? []).entries()) {
+        if (l.beat < m0 - EPS || l.beat >= m1 - EPS) continue;
+        const a = anchors.filter((an) => an.sys === si && Math.abs(an.beat - l.beat) < EPS);
+        const lx = a.length ? Math.min(...a.map((q) => q.x)) : startX + ((l.beat - m0) / bpb) * (x + w - startX - 10);
+        if (!a.length) anchors.push({ beat: l.beat, x: lx, sys: si });
+        labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: si * sysH + sysH - 10, idx: li });
+      }
+      x += w;
+    });
+  });
+
+  // Draw chord symbols and roman numerals as plain SVG text.
+  const NS = 'http://www.w3.org/2000/svg';
+  for (const l of labelPos) {
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', String(l.x));
+    t.setAttribute('y', String(l.y));
+    t.setAttribute('class', 'chord-label');
+    t.textContent = l.text;
+    svg.appendChild(t);
+    if (ex.slots) els.set(l.idx, t);
+    if (l.roman) {
+      const r = document.createElementNS(NS, 'text');
+      r.setAttribute('x', String(l.x));
+      r.setAttribute('y', String(l.ry));
+      r.setAttribute('class', 'roman-label');
+      r.textContent = l.roman;
+      svg.appendChild(r);
+    }
+  }
+  for (const tn of tupletNums) {
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', String(tn.x));
+    t.setAttribute('y', String(tn.y));
+    t.setAttribute('class', 'tuplet-num');
+    t.setAttribute('text-anchor', 'middle');
+    t.textContent = tn.text;
+    svg.appendChild(t);
+  }
+  anchors.sort((a, b) => a.beat - b.beat);
+  return { els, anchors, systems: sysInfo, svg };
+}

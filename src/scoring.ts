@@ -1,0 +1,281 @@
+import type { Exercise, NoteResult, PlayedNote, RunScores, Hand } from './types';
+import { mod } from './theory';
+
+export interface TimingPoint {
+  beat: number;
+  hand: Hand;
+  errMs: number | null;
+  vel: number | null;
+  status: NoteResult['status'];
+}
+
+export interface ScoreOutput {
+  scores: RunScores;
+  results: NoteResult[];
+  points: TimingPoint[];
+}
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+const median = (xs: number[]) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const std = (xs: number[]) => {
+  const m = mean(xs);
+  return Math.sqrt(mean(xs.map((x) => (x - m) ** 2)));
+};
+const cv = (xs: number[]) => (xs.length >= 3 && mean(xs) > 0 ? std(xs) / mean(xs) : null);
+
+function pearson(a: number[], b: number[]): number | null {
+  if (a.length < 3) return null;
+  const ma = mean(a);
+  const mb = mean(b);
+  let num = 0;
+  let da = 0;
+  let db = 0;
+  for (let i = 0; i < a.length; i++) {
+    num += (a[i] - ma) * (b[i] - mb);
+    da += (a[i] - ma) ** 2;
+    db += (b[i] - mb) ** 2;
+  }
+  if (da === 0 || db === 0) return null;
+  return num / Math.sqrt(da * db);
+}
+
+/** Score from velocity coefficient of variation: ≤0.08 → 100, ≥0.30 → 0. */
+const evenScore = (c: number) => 100 * clamp((0.3 - c) / 0.22, 0, 1);
+
+/**
+ * Score a run. `played` times are in ms relative to beat 0 of the exercise, already latency-corrected.
+ */
+export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80): ScoreOutput {
+  if (ex.slots) return scoreSlots(ex, played, passThreshold);
+  const beatMs = 60000 / ex.bpm;
+  const evs = ex.events.map((e, i) => ({ e, i, t: e.beat * beatMs })).sort((a, b) => a.t - b.t || a.e.midi - b.e.midi);
+
+  // Typical gap between distinct onsets → timing tolerance.
+  const onsets = [...new Set(evs.map((x) => Math.round(x.t)))].sort((a, b) => a - b);
+  const gaps = onsets.slice(1).map((t, i) => t - onsets[i]).filter((g) => g > 5);
+  const sub = gaps.length ? median(gaps) : beatMs;
+  const tol = clamp(0.25 * sub, 30, 80);
+
+  // Matching window per event: half the distance to the nearest other event of the same pitch.
+  const byMidi = new Map<number, number[]>();
+  for (const x of evs) byMidi.set(x.e.midi, [...(byMidi.get(x.e.midi) ?? []), x.t]);
+  const windowOf = (midi: number, t: number) => {
+    const ts = byMidi.get(midi)!;
+    let nearest = Infinity;
+    for (const u of ts) if (u !== t) nearest = Math.min(nearest, Math.abs(u - t));
+    return clamp(Math.min(0.48 * nearest, Math.max(0.6 * beatMs, 180)), 40, 450);
+  };
+
+  const used = new Set<number>();
+  const match = new Map<number, PlayedNote>();
+  const results: NoteResult[] = [];
+  for (const x of evs) {
+    const w = windowOf(x.e.midi, x.t);
+    let best = -1;
+    let bd = Infinity;
+    played.forEach((p, pi) => {
+      if (used.has(pi) || p.midi !== x.e.midi) return;
+      const d = Math.abs(p.on - x.t);
+      if (d <= w && d < bd) {
+        bd = d;
+        best = pi;
+      }
+    });
+    if (best >= 0) {
+      used.add(best);
+      const p = played[best];
+      match.set(x.i, p);
+      const err = p.on - x.t;
+      results.push({ eventIndex: x.i, status: Math.abs(err) <= tol ? 'ok' : 'off', errMs: err, vel: p.vel });
+    } else {
+      results.push({ eventIndex: x.i, status: 'missed', errMs: null, vel: null });
+    }
+  }
+  const endMs = ex.totalBeats * beatMs;
+  const extra = played.filter((p, pi) => !used.has(pi) && p.on > -0.5 * beatMs && p.on < endMs + 0.5 * beatMs).length;
+  const matched = match.size;
+  const expected = ex.events.length;
+  const notes = expected ? (100 * matched) / (expected + 0.5 * extra) : 0;
+
+  // Timing.
+  const errs = results.filter((r) => r.errMs !== null).map((r) => r.errMs!);
+  const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
+  let timing = meanAbs === null ? null : 100 * clamp((2 * tol - meanAbs) / (1.7 * tol), 0, 1);
+
+  // Hand sync on shared onsets.
+  const groups = new Map<number, { R: number[]; L: number[] }>();
+  for (const [i, p] of match) {
+    const e = ex.events[i];
+    const k = Math.round(e.beat * 1000);
+    const g = groups.get(k) ?? { R: [], L: [] };
+    g[e.hand].push(p.on);
+    groups.set(k, g);
+  }
+  const syncs = [...groups.values()].filter((g) => g.R.length && g.L.length).map((g) => Math.abs(mean(g.R) - mean(g.L)));
+  const syncMs = syncs.length >= 3 ? mean(syncs) : null;
+  if (timing !== null && syncMs !== null) timing = 0.8 * timing + 0.2 * 100 * clamp((60 - syncMs) / 45, 0, 1);
+
+  // Dynamics.
+  let dynamics: number | null = null;
+  const cvs: number[] = [];
+  const evenParts: number[] = [];
+  const shapeParts: number[] = [];
+  for (const hand of ['R', 'L'] as Hand[]) {
+    const items = [...match].filter(([i]) => ex.events[i].hand === hand).map(([i, p]) => ({ e: ex.events[i], v: p.vel }));
+    if (items.length < 4) continue;
+    if (ex.dynamics === 'shape') {
+      const r = pearson(items.map((x) => x.e.level ?? 1), items.map((x) => x.v));
+      if (r !== null) shapeParts.push(100 * clamp(r / 0.8, 0, 1));
+      const byLevel = new Map<number, number[]>();
+      for (const x of items) {
+        const k = Math.round((x.e.level ?? 1) * 10);
+        byLevel.set(k, [...(byLevel.get(k) ?? []), x.v]);
+      }
+      // Evenness inside each target level (only meaningful for a few discrete levels).
+      if (byLevel.size <= 4) {
+        const c = mean([...byLevel.values()].map((v) => cv(v)).filter((x): x is number => x !== null));
+        if (c > 0) {
+          cvs.push(c);
+          evenParts.push(evenScore(c));
+        }
+      }
+    } else {
+      const c = cv(items.filter((x) => !x.e.accent).map((x) => x.v));
+      if (c !== null) {
+        cvs.push(c);
+        evenParts.push(evenScore(c));
+      }
+    }
+  }
+  if (ex.dynamics === 'shape' && shapeParts.length) {
+    dynamics = 0.6 * mean(shapeParts) + 0.4 * (evenParts.length ? mean(evenParts) : mean(shapeParts));
+  } else if (evenParts.length) dynamics = mean(evenParts);
+
+  // Articulation.
+  let artOk = 0;
+  let artN = 0;
+  const lane = (hand: Hand, voice: number) =>
+    ex.events.map((e, i) => ({ e, i })).filter((x) => x.e.hand === hand && x.e.voice === voice).sort((a, b) => a.e.beat - b.e.beat);
+  for (const hand of ['R', 'L'] as Hand[]) {
+    for (const voice of [0, 1]) {
+      const l = lane(hand, voice);
+      for (let k = 0; k < l.length; k++) {
+        const { e, i } = l[k];
+        const p = match.get(i);
+        if (!p || p.off === null) continue;
+        const durMs = e.dur * beatMs;
+        if (e.hold) {
+          artN++;
+          if (p.off >= e.beat * beatMs + durMs - Math.max(0.25 * beatMs, 120)) artOk++;
+        } else if (e.art === 'staccato') {
+          artN++;
+          if (p.off - p.on <= Math.max(0.6 * durMs, 60)) artOk++;
+        } else if (e.art === 'legato') {
+          // next onset in the same lane (skip chord-mates)
+          let n = k + 1;
+          while (n < l.length && Math.abs(l[n].e.beat - e.beat) < 1e-6) n++;
+          if (n >= l.length) continue;
+          const q = match.get(l[n].i);
+          if (!q) continue;
+          artN++;
+          if (p.off >= q.on - 30) artOk++;
+        }
+      }
+    }
+  }
+  const articulation = artN >= 3 ? (100 * artOk) / artN : null;
+
+  const parts: [number | null, number][] = [[notes, 0.35], [timing, 0.35], [dynamics, 0.2], [articulation, 0.1]];
+  const avail = parts.filter(([v]) => v !== null) as [number, number][];
+  const wsum = avail.reduce((a, [, w]) => a + w, 0);
+  const overall = avail.reduce((a, [v, w]) => a + v * w, 0) / wsum;
+
+  const points: TimingPoint[] = results
+    .map((r) => ({ beat: ex.events[r.eventIndex].beat, hand: ex.events[r.eventIndex].hand, errMs: r.errMs, vel: r.vel, status: r.status }))
+    .sort((a, b) => a.beat - b.beat);
+
+  return {
+    scores: {
+      overall: Math.round(overall),
+      notes: Math.round(notes),
+      timing: timing === null ? null : Math.round(timing),
+      dynamics: dynamics === null ? null : Math.round(dynamics),
+      articulation: articulation === null ? null : Math.round(articulation),
+      meanAbsMs: meanAbs === null ? null : Math.round(meanAbs),
+      tendencyMs: errs.length ? Math.round(median(errs)) : null,
+      syncMs: syncMs === null ? null : Math.round(syncMs),
+      velocityCv: cvs.length ? Math.round(mean(cvs) * 100) / 100 : null,
+      matched,
+      missed: expected - matched,
+      extra,
+      passed: overall >= passThreshold && notes >= 90,
+    },
+    results,
+    points,
+  };
+}
+
+/** Free voicing: each slot needs its required pitch classes; nothing outside the allowed set. */
+function scoreSlots(ex: Exercise, played: PlayedNote[], passThreshold: number): ScoreOutput {
+  const beatMs = 60000 / ex.bpm;
+  const slots = ex.slots!;
+  const results: NoteResult[] = [];
+  const points: TimingPoint[] = [];
+  const slotScores: number[] = [];
+  const errs: number[] = [];
+  const vels: number[] = [];
+  const used = new Set<PlayedNote>();
+  let extra = 0;
+  slots.forEach((s, i) => {
+    const t = s.beat * beatMs;
+    const inWin = played.filter((p) => p.on >= t - 0.3 * beatMs && p.on <= t + Math.min(s.dur, 2) * 0.6 * beatMs);
+    inWin.forEach((p) => used.add(p));
+    const pcs = new Set(inWin.map((p) => mod(p.midi, 12)));
+    const covered = s.required.filter((x) => pcs.has(x)).length;
+    const wrong = [...pcs].filter((x) => !s.allowed.includes(x)).length;
+    extra += wrong;
+    const sc = (covered / s.required.length) * (wrong ? 0.5 : 1);
+    slotScores.push(sc);
+    const err = inWin.length ? mean(inWin.map((p) => p.on - t)) : null;
+    if (err !== null) errs.push(err);
+    inWin.forEach((p) => vels.push(p.vel));
+    const v = inWin.length ? mean(inWin.map((p) => p.vel)) : null;
+    const status: NoteResult['status'] = !inWin.length || sc < 0.5 ? 'missed' : sc < 1 || Math.abs(err!) > 120 ? 'off' : 'ok';
+    results.push({ eventIndex: i, status, errMs: err, vel: v });
+    points.push({ beat: s.beat, hand: 'R', errMs: err, vel: v, status });
+  });
+  const notes = 100 * mean(slotScores);
+  const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
+  const timing = meanAbs === null ? null : 100 * clamp((200 - meanAbs) / 170, 0, 1);
+  const c = cv(vels);
+  const dynamics = c === null ? null : evenScore(c);
+  const parts: [number | null, number][] = [[notes, 0.45], [timing, 0.35], [dynamics, 0.2]];
+  const avail = parts.filter(([v]) => v !== null) as [number, number][];
+  const overall = avail.reduce((a, [v, w]) => a + v * w, 0) / avail.reduce((a, [, w]) => a + w, 0);
+  const matched = results.filter((r) => r.status !== 'missed').length;
+  return {
+    scores: {
+      overall: Math.round(overall),
+      notes: Math.round(notes),
+      timing: timing === null ? null : Math.round(timing),
+      dynamics: dynamics === null ? null : Math.round(dynamics),
+      articulation: null,
+      meanAbsMs: meanAbs === null ? null : Math.round(meanAbs),
+      tendencyMs: errs.length ? Math.round(median(errs)) : null,
+      syncMs: null,
+      velocityCv: c === null ? null : Math.round(c * 100) / 100,
+      matched,
+      missed: slots.length - matched,
+      extra,
+      passed: overall >= passThreshold && notes >= 90,
+    },
+    results,
+    points,
+  };
+}

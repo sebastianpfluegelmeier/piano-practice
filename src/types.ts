@@ -1,0 +1,110 @@
+import type { Key, Pitch, Quality } from './theory';
+
+export type Hand = 'L' | 'R';
+
+export type FamilyId =
+  | 'scale' | 'arpeggio' | 'thumbUnder' | 'thirds' | 'ricochet' | 'octaves'
+  | 'trill' | 'rotation' | 'independence' | 'slurs'
+  | 'chords' | 'progression' | 'rhythm' | 'coordination';
+
+export type Articulation = 'legato' | 'staccato' | 'normal';
+
+/** One expected note. Several events with the same onset/hand/voice form a chord. */
+export interface NoteEvent {
+  pitch: Pitch;
+  midi: number;
+  hand: Hand;
+  voice: 0 | 1; // 1 = second voice (held notes), stems down
+  beat: number; // onset in beats from exercise start
+  dur: number; // notated duration in beats
+  /** Relative dynamic target (1 = normal). Only used when the exercise scores a dynamic shape. */
+  level?: number;
+  accent?: boolean;
+  art?: Articulation;
+  hold?: boolean; // key must stay down for the whole duration
+  finger?: number;
+  /** Tuplet group: notes sharing `id` are rendered as one tuplet of `n` notes over `span` beats. */
+  tuplet?: { id: number; n: number; span: number };
+}
+
+/** Chord slot for free-voicing exercises: any voicing with the right pitch classes counts. */
+export interface ChordSlot {
+  beat: number;
+  dur: number;
+  root: Pitch;
+  quality: Quality;
+  required: number[]; // pitch classes that must be present
+  allowed: number[]; // pitch classes that may be present
+}
+
+export interface ChordLabel {
+  beat: number;
+  text: string;
+  roman?: string;
+}
+
+export interface Exercise {
+  family: FamilyId;
+  seed: number;
+  title: string;
+  subtitle: string;
+  instructions: string;
+  params: Record<string, string | number | boolean>;
+  key: Key;
+  beatsPerBar: number;
+  bpm: number;
+  totalBeats: number;
+  events: NoteEvent[];
+  slots?: ChordSlot[]; // present in free-voicing mode; then `events` is empty
+  labels?: ChordLabel[];
+  dynamics: 'even' | 'shape';
+  dynamicsText?: string;
+  difficulty: number;
+  structural: number;
+}
+
+export interface PlayedNote {
+  midi: number;
+  vel: number;
+  on: number; // ms, performance clock
+  off: number | null;
+}
+
+export interface RunScores {
+  overall: number;
+  notes: number;
+  timing: number | null;
+  dynamics: number | null;
+  articulation: number | null;
+  meanAbsMs: number | null;
+  tendencyMs: number | null; // + = late (dragging), - = early (rushing)
+  syncMs: number | null; // avg onset difference between hands on shared beats
+  velocityCv: number | null;
+  matched: number;
+  missed: number;
+  extra: number;
+  passed: boolean;
+}
+
+export interface NoteResult {
+  eventIndex: number;
+  status: 'ok' | 'off' | 'missed';
+  errMs: number | null;
+  vel: number | null;
+}
+
+export interface RunRecord {
+  id: string;
+  ts: number;
+  family: FamilyId;
+  title: string;
+  subtitle: string;
+  keyId: string;
+  bpm: number;
+  seed: number;
+  params: Exercise['params'];
+  difficulty: number;
+  ratingBefore: number;
+  ratingAfter: number;
+  scores: RunScores;
+}
