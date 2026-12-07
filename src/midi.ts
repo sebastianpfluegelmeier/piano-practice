@@ -90,7 +90,10 @@ export class Midi {
     const d = e.data;
     if (!d || d.length < 3) return;
     const cmd = d[0] & 0xf0;
-    const t = e.timeStamp || performance.now();
+    // Some MIDI bridges (e.g. iPad Web MIDI apps) stamp events with a different clock.
+    // Use the event time only if it is close to now; otherwise use the arrival time.
+    const now = performance.now();
+    const t = e.timeStamp && Math.abs(e.timeStamp - now) < 1000 ? e.timeStamp : now;
     if (cmd === 0x90 && d[2] > 0) this.emit({ type: 'on', midi: d[1], vel: d[2], t });
     else if (cmd === 0x80 || (cmd === 0x90 && d[2] === 0)) this.emit({ type: 'off', midi: d[1], vel: 0, t });
   }
@@ -142,6 +145,7 @@ export class Midi {
 
   /** Inject a note (on-screen keyboard taps). */
   inject(m: NoteMsg) {
-    this.emit(m);
+    const now = performance.now();
+    this.emit({ ...m, t: m.t && Math.abs(m.t - now) < 1000 ? m.t : now });
   }
 }

@@ -49,6 +49,7 @@ let mode: Mode = 'idle';
 let raf = 0;
 let played: PlayedNote[] = [];
 let t0Perf = 0;
+let notesDuringRun = 0;
 let lastResult: ScoreOutput | null = null;
 let selectedFamily: FamilyId | null = null;
 
@@ -151,7 +152,7 @@ function practiceSkeleton() {
   kb.onPress = (m, on) => midi.inject({ type: on ? 'on' : 'off', midi: m, vel: 80, t: now() });
   $('#btn-listen').onclick = () => (mode === 'listen' ? stopAll() : listen());
   $('#btn-try').onclick = () => (mode === 'try' ? stopAll('Stopped.') : startTry());
-  $('#btn-start').onclick = () => (mode === 'run' || mode === 'countin' ? stopAll('Run stopped, nothing recorded.') : startRun());
+  $('#btn-start').onclick = () => (mode === 'run' || mode === 'countin' ? stopAll('Run stopped, nothing recorded.') : void startRun());
   $('#btn-next').onclick = () => {
     stopAll();
     if (item) skipItem(item);
@@ -489,13 +490,13 @@ function waitNote(m: number) {
 
 // ---------------------------------------------------------------- scored run
 
-function startRun() {
+async function startRun() {
   if (!cur) return;
   stopAll();
   clearMarks();
   lastResult = null;
   $('#results').hidden = true;
-  const ctx = audio.ensure();
+  const ctx = await audio.ready();
   audio.volume = settings.metronome;
   const { ex } = cur;
   const beatSec = 60 / ex.bpm;
@@ -511,7 +512,12 @@ function startRun() {
   const ci = $('#count-in');
   const ciNum = ci.querySelector('span')!;
   const beatMs = beatSec * 1000;
-  const endAt = t0Perf + ex.totalBeats * beatMs + Math.max(600, beatMs);
+  // Safety net: whatever the clocks say, stop after the expected wall-clock duration.
+  const wallStart = now();
+  const wallEnd = wallStart + (0.35 * 1000 + (countIn + ex.totalBeats) * beatMs) + Math.max(1500, 2 * beatMs);
+  if (Math.abs(t0Perf - (wallStart + 350 + countIn * beatMs)) > 1000) t0Perf = wallStart + 350 + countIn * beatMs;
+  notesDuringRun = 0;
+  const endAt = Math.min(wallEnd, t0Perf + ex.totalBeats * beatMs + Math.max(600, beatMs));
   const tick = () => {
     const t = now();
     const beat = (t - t0Perf) / beatMs;
@@ -542,7 +548,12 @@ async function finishRun() {
   if (!played.length) {
     mode = 'idle';
     syncButtons();
-    feedback('No notes arrived. Check the MIDI connection (top right) and try again.', 'error');
+    feedback(
+      notesDuringRun
+        ? `${notesDuringRun} notes arrived but could not be timed. Please tell the developer which browser this is.`
+        : 'No notes arrived. Check the MIDI connection (top right) and try again.',
+      'error',
+    );
     return;
   }
   const out = scoreRun(ex, played, settings.passThreshold);
@@ -691,6 +702,7 @@ function onNote(m: NoteMsg) {
   kb.press(m.midi, m.type === 'on');
   if (mode === 'try' && m.type === 'on') waitNote(m.midi);
   if (mode === 'run' || mode === 'countin') {
+    if (m.type === 'on') notesDuringRun++;
     const t = m.t - t0Perf - settings.latencyMs;
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
     else {

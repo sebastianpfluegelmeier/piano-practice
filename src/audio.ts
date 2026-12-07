@@ -14,15 +14,34 @@ export class Audio {
     return this.ctx;
   }
 
+  /** Resume the context and wait until its clock actually runs (iOS starts it suspended). */
+  async ready(): Promise<AudioContext> {
+    const ctx = this.ensure();
+    if (ctx.state !== 'running') {
+      await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, 800))]);
+    }
+    return ctx;
+  }
+
   /** performance.now() time at which audio scheduled for `ctxTime` will be heard. */
   perfAt(ctxTime: number): number {
     const ctx = this.ensure();
-    const ts = ctx.getOutputTimestamp?.();
-    if (ts && ts.performanceTime && ts.contextTime !== undefined && ts.performanceTime > 0) {
-      return ts.performanceTime + (ctxTime - ts.contextTime) * 1000;
+    const now = performance.now();
+    const lat = Math.min(0.3, ctx.outputLatency || ctx.baseLatency || 0) * 1000;
+    const fallback = now + (ctxTime - ctx.currentTime) * 1000 + lat;
+    // getOutputTimestamp is the most precise bridge, but some WebKit builds report it in a
+    // different time base (or as zeros before the context runs). Only trust it if it agrees
+    // with performance.now() to within half a second.
+    try {
+      const ts = ctx.getOutputTimestamp?.();
+      if (ts && ts.performanceTime && ts.contextTime !== undefined && ts.performanceTime > 0) {
+        const p = ts.performanceTime + (ctxTime - ts.contextTime) * 1000;
+        if (Math.abs(p - fallback) < 500) return p;
+      }
+    } catch {
+      /* not supported */
     }
-    const lat = (ctx.outputLatency || ctx.baseLatency || 0) * 1000;
-    return performance.now() + (ctxTime - ctx.currentTime) * 1000 + lat;
+    return fallback;
   }
 
   ctxAt(perf: number): number {
