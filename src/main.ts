@@ -1102,14 +1102,14 @@ async function loadState() {
   settings = await store.loadSettings();
   skill = await store.loadSkill();
   lib = await store.loadLibrary();
-  // Replace unfinished exercises made by older generators (8-chord drills, one-key rhythms).
+  // Replace unfinished exercises made by older generators (random-root chord drills, one-key rhythms).
   const stale = new Set(
     lib.items
       .filter(
         (i) =>
           i.status === 'learning' &&
           i.masteredAt === undefined &&
-          ((i.family === 'chords' && i.params?.count === undefined) || (i.family === 'rhythm' && i.params?.melody === undefined)),
+          ((i.family === 'chords' && i.params?.key === undefined) || (i.family === 'rhythm' && i.params?.melody === undefined)),
       )
       .map((i) => i.id),
   );

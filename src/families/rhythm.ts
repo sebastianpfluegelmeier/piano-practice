@@ -61,6 +61,30 @@ export function rhythmLine(rng: Rng, tier: number, bars: number, bpb: number): {
   return out;
 }
 
+/**
+ * Phrase-shaped rhythm: bars follow an A A B A form (A A B for three bars), so the line
+ * repeats like a real tune instead of changing every bar.
+ */
+export function rhythmForm(rng: Rng, tier: number, bars: number, bpb: number): ReturnType<typeof rhythmLine> {
+  const a = rhythmLine(rng, tier, 1, bpb);
+  const b = rhythmLine(rng, tier, 1, bpb);
+  const form = bars === 4 ? [a, a, b, a] : bars === 3 ? [a, a, b] : Array.from({ length: bars }, (_, i) => (i % 4 === 2 ? b : a));
+  return form.flatMap((bar, i) =>
+    bar.map((n) => ({ ...n, off: n.off + i * bpb, tuplet: n.tuplet ? { ...n.tuplet, group: n.tuplet.group + 1000 * i } : undefined })),
+  );
+}
+
+/** Chord tones (as degrees 0–4 of a five-finger position) for I, IV and V. */
+const FIVE_FINGER_TONES: Record<number, number[]> = { 0: [0, 2, 4], 3: [0, 3], 4: [1, 4] };
+/** Simple harmonic plans for four bars (chord roots as scale degrees: I = 0, IV = 3, V = 4). */
+const PLANS = [
+  [0, 0, 4, 0],
+  [0, 3, 4, 0],
+  [0, 4, 4, 0],
+  [0, 3, 0, 0],
+  [0, 4, 0, 0],
+];
+
 const TIER_DENSITY = [1, 2, 4, 4, 6];
 
 /**
@@ -142,23 +166,41 @@ export const rhythm: Family<RhythmP> = {
         for (let i = 0; i < l; i++) seq.add('L', lhP, beat + i / l, 1 / l, { tuplet: tL });
       }
     } else {
-      const line = rhythmLine(rng, p.tier, bars, 4);
-      const tune = p.melody ? fiveFingerMelody(rng, line.length) : [];
+      const line = rhythmForm(rng, p.tier, bars, 4);
+      // Harmony: a four-bar I–IV–V–I style plan. The right-hand note stays the same for a whole
+      // bar (or half bar) and is always a tone of the current chord, so it sounds like a tune.
+      const plan = PLANS[Math.floor(rng() * PLANS.length)];
+      const segLen = p.tier <= 1 || rng() < 0.5 ? 4 : 2;
+      const segs = (bars * 4) / segLen;
+      const segDeg: number[] = [];
+      for (let k = 0; k < segs; k++) {
+        const tones = FIVE_FINGER_TONES[plan[Math.floor((k * segLen) / 4)]];
+        if (k === segs - 1) segDeg.push(0);
+        else if (k === 0) segDeg.push(tones[Math.floor(rng() * tones.length)]);
+        else {
+          const prev = segDeg[k - 1];
+          // Nearest chord tone, sometimes the other one (never a jump bigger than a fourth).
+          const sorted = [...tones].filter((t) => Math.abs(t - prev) <= 3).sort((x, y) => Math.abs(x - prev) - Math.abs(y - prev));
+          const choice = sorted.length > 1 && rng() < 0.35 ? sorted[1] : sorted[0] ?? tones[0];
+          segDeg.push(choice);
+        }
+      }
       const tups = new Map<number, { id: number; n: number; span: number }>();
-      line.forEach((n, i) => {
+      line.forEach((n) => {
         let tuplet;
         if (n.tuplet) {
           if (!tups.has(n.tuplet.group)) tups.set(n.tuplet.group, seq.newTuplet(n.tuplet.n, n.tuplet.span));
           tuplet = tups.get(n.tuplet.group);
         }
-        if (p.melody) seq.add('R', deg(tune[i], 4), n.off, n.dur, { tuplet, finger: tune[i] + 1 });
+        const d = segDeg[Math.min(segs - 1, Math.floor(n.off / segLen + 1e-6))];
+        if (p.melody) seq.add('R', deg(d, 4), n.off, n.dur, { tuplet, finger: d + 1 });
         else seq.add('R', rhP, n.off, n.dur, { tuplet });
       });
       if (p.lhPulse) {
-        // LH: a steady broken chord in its own five-finger position (fingers 5-3-1-3).
-        const pat = [0, 2, 4, 2];
+        // LH: steady quarters on the root of each bar's chord (five-finger position: 5 = tonic, 2 = IV, 1 = V).
         for (let b = 0; b < bars * 4; b++) {
-          if (p.melody) seq.add('L', deg(pat[b % 4], 3), b, 1, { finger: [5, 3, 1, 3][b % 4] });
+          const root = plan[Math.floor(b / 4)];
+          if (p.melody) seq.add('L', deg(root, 3), b, 1, { finger: 5 - root });
           else seq.add('L', lhP, b, 1);
         }
       }
@@ -173,7 +215,7 @@ export const rhythm: Family<RhythmP> = {
         p.poly !== 'none'
           ? 'Both hands meet on every beat; in between, each hand keeps its own even grid. Count the beats, not the notes.'
           : p.melody
-            ? 'Hand in five-finger position: one finger per key, the hand does not move. Read the rhythm first, the notes are simple steps.'
+            ? 'Hand in five-finger position: one finger per key, the hand does not move. The note stays the same for a bar or half bar; read the rhythm, then the note changes.'
             : 'Play the rhythm on the written key. Rests are part of the rhythm: release on time.',
       params: { tier: p.tier, lhPulse: p.lhPulse, poly: p.poly, seed: p.seed, melody: !!p.melody },
       key,
@@ -230,7 +272,7 @@ export const coordination: Family<CoordP> = {
       const add = (ps: Pitch[], off: number, dur: number, finger?: number) => seq.chord('L', ps, b0 + off, dur, { art: lhArt, finger });
       switch (p.lh) {
         case 'block': add([r, t, f], 0, bpb); break;
-        case 'rootFifth': [r, f, r, f].forEach((x, i) => add([i % 2 ? x : addInterval(x, 'P1', -1)], i, 1, i % 2 ? 1 : 5)); break;
+        case 'rootFifth': [r, f, r, f].forEach((x, i) => add([x], i, 1, i % 2 ? 1 : 5)); break;
         case 'alberti': [r, f, t, f, r, f, t, f].forEach((x, i) => add([x], i * 0.5, 0.5, [5, 1, 3, 1][i % 4])); break;
         case 'broken': [r, f, addInterval(r, 'P8'), f, r, f, addInterval(r, 'P8'), f].forEach((x, i) => add([x], i * 0.5, 0.5, [5, 2, 1, 2][i % 4])); break;
         case 'stride':
@@ -241,18 +283,21 @@ export const coordination: Family<CoordP> = {
       }
     });
     // RH melody: rhythm cells, random walk, chord tones on strong onsets, ending on the tonic.
-    const line = rhythmLine(rng, p.rhTier, bars, bpb).filter((n) => n.off < bars * bpb - bpb);
+    const line = rhythmForm(rng, p.rhTier, bars - 1, bpb);
     const tups = new Map<number, { id: number; n: number; span: number }>();
-    let cur = 2 + Math.floor(rng() * 3);
+    // Melody: chord tones on the beats, steps (passing notes) in between, within an octave.
+    let cur = weighted(rng, [{ item: 2, w: 1 }, { item: 4, w: 1 }, { item: 7, w: 1 }]);
     for (const n of line) {
       const bar = Math.floor(n.off / bpb);
       const chordRoot = prog[bar];
-      const strong = Math.abs(n.off - Math.round(n.off)) < 1e-6;
-      const step = weighted(rng, [{ item: -2, w: 1 }, { item: -1, w: 3 }, { item: 1, w: 3 }, { item: 2, w: 1 }, { item: 0, w: 0.5 }]);
-      let next = Math.min(9, Math.max(0, cur + step));
-      if (strong) {
-        const tones = [chordRoot, chordRoot + 2, chordRoot + 4, chordRoot + 7, chordRoot + 9].filter((x) => x >= 0 && x <= 9);
-        next = tones.reduce((a, b) => (Math.abs(b - next) < Math.abs(a - next) ? b : a), tones[0]);
+      const onBeat = Math.abs(n.off - Math.round(n.off)) < 1e-6;
+      const tones = [chordRoot, chordRoot + 2, chordRoot + 4, chordRoot + 7, chordRoot - 3, chordRoot - 5].filter((x) => x >= 0 && x <= 7);
+      let next: number;
+      if (onBeat) {
+        const near = [...tones].sort((x, y) => Math.abs(x - cur) - Math.abs(y - cur));
+        next = near.length > 1 && rng() < 0.3 ? near[1] : near[0];
+      } else {
+        next = Math.min(7, Math.max(0, cur + (rng() < 0.5 ? 1 : -1)));
       }
       cur = next;
       let tuplet;

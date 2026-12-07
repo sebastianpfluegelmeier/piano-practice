@@ -1,5 +1,5 @@
 import { pick, weighted } from '../rng';
-import { keyDifficulty, keyLabel, makeKey, type Key, type Quality, chordSymbol, pitch } from '../theory';
+import { keyDifficulty, keyLabel, makeKey, type Key, type Quality } from '../theory';
 import {
   generateProgression, romanOf, rootOf, symbolOf, voice, chordPcs,
   type Level, type VoicingStyle, type Voicing,
@@ -142,18 +142,12 @@ export const progression: Family<ProgP> = {
 
 // ---------------------------------------------------------------- Chord drill
 
-const TIERS: Quality[][] = [
-  ['maj', 'min'],
-  ['maj', 'min', 'dim', 'aug'],
-  ['maj7', 'm7', 'dom7', 'm7b5'],
-  ['maj7', 'm7', 'dom7', 'm7b5', 'dim7', 'm6', 'maj6'],
-  ['maj9', 'm9', 'dom9', 'dom13', 'dom7b9', 'alt', 'm7b5'],
-];
 
 interface ChordP {
   tier: 1 | 2 | 3 | 4 | 5;
   count?: Count;
-  roots?: number; // how many roots from ROOT_PATH are in play
+  roots?: number; // legacy (random roots); now the chords come from a key
+  key?: Key;
   style: VoicingStyle;
   inversion: 'root' | 'led';
   perBar: 1 | 2;
@@ -165,7 +159,7 @@ export const chords: Family<ChordP> = {
   id: 'chords',
   name: 'Chord voicings',
   category: 'Harmony',
-  blurb: 'Random chords with explicit voicings, from triads to altered dominants.',
+  blurb: 'Short chord sequences in a key with explicit voicings, from triads to extended jazz chords.',
   sample(ctx) {
     const { rng } = ctx;
     const tier = pick(rng, [1, 2, 3, 4, 5] as const);
@@ -173,7 +167,7 @@ export const chords: Family<ChordP> = {
     return {
       tier,
       count: pick(rng, CHORD_COUNTS),
-      roots: 3 + Math.floor(rng() * 10),
+      key: sampleKey(ctx, tier >= 2 && rng() < 0.3 ? ['minor'] : ['major']),
       style,
       inversion: style === 'triad' || style === 'seventh' ? pick(rng, ['root', 'led'] as const) : 'led',
       perBar: pick(rng, [1, 2] as const),
@@ -183,7 +177,7 @@ export const chords: Family<ChordP> = {
   },
   structural: (p) =>
     0.8 + 0.5 * p.tier + STYLE_D[p.style] + (p.inversion === 'led' ? 0.4 : 0) + (p.free ? 0.9 : 0) +
-    COUNT_D[p.count ?? 8] + ((p.roots ?? 12) - 3) * 0.06,
+    COUNT_D[p.count ?? 8] + (p.key ? keyDifficulty(p.key) * 0.6 : 0),
   density: (p) => p.perBar / 4,
   tempo: { ref: 0.35, slope: 1.3, min: 40, max: 180 },
   maxReps: 4,
@@ -194,18 +188,18 @@ export const chords: Family<ChordP> = {
     const labels: ChordLabel[] = [];
     const slots: ChordSlot[] = [];
     const count = p.count ?? 8;
-    const rootPool = ROOT_PATH.slice(0, Math.max(3, Math.min(12, p.roots ?? 12)));
-    const times = chordTimes(count, p.perBar);
+    const key = p.key ?? makeKey('C', 'major');
+    // Chords follow functional harmony in one key (each chord leads to the next), coloured to the tier:
+    // 1–2 triads, 3 diatonic 7ths, 4 adds secondary dominants, 5 adds extensions and substitutions.
+    const level = ([1, 1, 2, 3, 4] as Level[])[p.tier - 1];
+    const prog = generateProgression(key, level, count, rng).map((c) => ({ ...c, quality: p.tier <= 2 ? triadOf(c.quality, p.tier) : c.quality }));
+    const times = chordTimes(prog.length, p.perBar);
     let prev: Voicing | null = null;
-    let lastRoot = '';
-    for (let i = 0; i < count; i++) {
-      let rootName = pick(rng, rootPool);
-      while (rootName === lastRoot) rootName = pick(rng, rootPool);
-      lastRoot = rootName;
-      const root = pitch(rootName);
-      const q = pick(rng, TIERS[p.tier - 1]);
+    for (let i = 0; i < prog.length; i++) {
+      const root = rootOf(key, prog[i]);
+      const q = prog[i].quality;
       const { beat, dur } = times[i];
-      labels.push({ beat, text: chordSymbol(root, q) });
+      labels.push({ beat, text: symbolOf(key, prog[i]), roman: romanOf(key, prog[i]) });
       if (p.free) {
         const { required, allowed } = chordPcs(root, q);
         slots.push({ beat, dur, root, quality: q, required, allowed });
@@ -218,14 +212,14 @@ export const chords: Family<ChordP> = {
     }
     return {
       title: 'Chord voicings',
-      subtitle: `${count} chords · ${p.free ? 'your own voicings' : STYLE_NAME[p.style]}${p.inversion === 'root' ? ' · root position' : p.style === 'triad' || p.style === 'seventh' ? ' · closest inversion' : ''}`,
+      subtitle: `${keyLabel(key)} · ${prog.length} chords · ${p.free ? 'your own voicings' : STYLE_NAME[p.style]}${p.inversion === 'root' ? ' · root position' : p.style === 'triad' || p.style === 'seventh' ? ' · closest inversion' : ''}`,
       instructions: p.free
         ? 'Voice each symbol yourself on the downbeat. 3rd and 7th (plus written tensions) are required.'
         : 'Read the voicing, place both hands, play exactly on the beat. Look ahead to the next chord while holding this one.',
-      params: { tier: p.tier, count, roots: rootPool.length, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed },
-      key: makeKey('C', 'major'),
+      params: { tier: p.tier, count, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed },
+      key,
       beatsPerBar: 4,
-      totalBeats: Math.ceil((times[count - 1].beat + times[count - 1].dur) / 4) * 4,
+      totalBeats: Math.ceil((times[times.length - 1].beat + times[times.length - 1].dur) / 4) * 4,
       events: seq.events,
       slots: p.free ? slots : undefined,
       labels,
@@ -233,5 +227,12 @@ export const chords: Family<ChordP> = {
     };
   },
 };
+
+/** Reduce a chord to its triad (tier 1: major/minor only; tier 2 keeps diminished). */
+function triadOf(q: Quality, tier: number): Quality {
+  if (q === 'm7' || q === 'm9' || q === 'm6' || q === 'min') return 'min';
+  if (q === 'm7b5' || q === 'dim7' || q === 'dim') return tier >= 2 ? 'dim' : 'min';
+  return 'maj';
+}
 
 export const HARMONY: Family[] = [chords, progression];

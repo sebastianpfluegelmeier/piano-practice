@@ -205,3 +205,36 @@ describe('five-finger tunes', () => {
     expect(ex.events.filter((e) => e.hand === 'L').every((e) => typeof e.finger === 'number')).toBe(true);
   });
 });
+
+describe('musical framework', () => {
+  it('chord drills stay diatonic at the lower tiers and resolve to the tonic', () => {
+    const f = FAMILIES.find((x) => x.id === 'chords')!;
+    for (let s = 0; s < 40; s++) {
+      for (const tier of [1, 2, 3] as const) {
+        const ex = f.build({ tier, count: 4, key: makeKey(['C', 'G', 'F', 'Bb'][s % 4], 'major'), style: tier <= 2 ? 'triad' : 'seventh', inversion: 'led', perBar: 1, free: false, seed: s }, 80);
+        for (const l of ex.labels!) expect(l.roman).not.toMatch(/[♭♯]/);
+        expect(ex.labels![ex.labels!.length - 1].roman).toMatch(/^I/);
+      }
+    }
+  });
+  it('rhythm tunes hold a chord tone per bar or half bar over the LH root', () => {
+    const f = FAMILIES.find((x) => x.id === 'rhythm')!;
+    const tones: Record<number, number[]> = { 0: [0, 2, 4], 3: [0, 3], 4: [1, 4] };
+    for (let s = 0; s < 40; s++) {
+      const key = makeKey('D', 'major');
+      const ex = f.build({ tier: 2, lhPulse: true, poly: 'none', seed: s, key, melody: true }, 90);
+      const degOf = (m: number) => [0, 2, 4, 5, 7].indexOf((m - 62 + 120) % 12);
+      const rh = ex.events.filter((e) => e.hand === 'R');
+      const lh = ex.events.filter((e) => e.hand === 'L');
+      // at most one pitch per half bar
+      for (let h = 0; h < 8; h++) {
+        const ps = new Set(rh.filter((e) => e.beat >= h * 2 && e.beat < h * 2 + 2).map((e) => e.midi));
+        expect(ps.size).toBeLessThanOrEqual(1);
+      }
+      for (const e of rh) {
+        const root = degOf(lh.find((x) => Math.floor(x.beat / 4) === Math.floor(e.beat / 4))!.midi);
+        expect(tones[root]).toContain(degOf(e.midi));
+      }
+    }
+  });
+});

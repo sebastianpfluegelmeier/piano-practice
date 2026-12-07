@@ -154,7 +154,10 @@ describe('chord sequences', () => {
       const it = newItem(lib, emptySkill(), 'chords', makeRng(k), 500 + k);
       const ex = exerciseOf(it);
       expect(ex.labels!.length).toBeLessThanOrEqual(3);
-      for (const l of ex.labels!) expect(l.text).toMatch(/^[CGF](?![♯♭])/);
+      // Stage 0: keys C or G, simple major/minor triads that belong to the key, ending on the tonic.
+      expect(['C', 'G']).toContain(ex.key.tonic.letter === 0 ? 'C' : 'G');
+      for (const l of ex.labels!) expect(l.text).toMatch(/^([A-G]|F♯)m?$/);
+      expect(ex.labels![ex.labels!.length - 1].roman).toBe('I');
     }
     // after 6 mastered chord items (stage 3) up to 8 chords and more roots are possible
     for (let i = 0; i < 6; i++) lib.items.push({ family: 'chords', masteredAt: 1, status: 'mastered' } as never);

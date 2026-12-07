@@ -126,7 +126,7 @@ export function fitStage(f: FamilyId, p: any, mastered: number): any {
   const st = stageOf(mastered);
   if (f === 'chords') {
     const allowed = [2, 3, 4, 6, 8].filter((c) => c <= maxChords(st));
-    return { ...p, count: allowed.includes(p.count) ? p.count : allowed[allowed.length - 1 - (p.seed % 2 && allowed.length > 1 ? 1 : 0)], roots: Math.min(p.roots ?? 12, 3 + 2 * st) };
+    return { ...p, count: allowed.includes(p.count) ? p.count : allowed[allowed.length - 1 - (p.seed % 2 && allowed.length > 1 ? 1 : 0)] };
   }
   if (f === 'progression') {
     const allowed = [2, 3, 4, 6, 8].filter((c) => c <= maxChords(st));
@@ -170,7 +170,7 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
       if ((p.rhythm === 'triplet' && st < 1) || (p.rhythm === 'sixteenths' && st < 2)) return false;
       break;
     case 'chords':
-      if ((p.count ?? 8) > maxChords(st) || (p.roots ?? 12) > 3 + 2 * st) return false;
+      if ((p.count ?? 8) > maxChords(st)) return false;
       if (p.tier > 1 + st || (p.inversion === 'led' && st < 1) || (['rootless', 'drop2'].includes(p.style) && st < 3)) return false;
       break;
     case 'progression':

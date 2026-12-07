@@ -254,7 +254,8 @@ export function voice(root: Pitch, q: Quality, style: VoicingStyle, prev: Voicin
     case 'shell': {
       const [third, seventh] = def.guide;
       const prevLh = prev ? prev.lh.map(midiOf) : null;
-      const lhForms = [['P1', seventh], ['P1', third]] as IntervalName[][];
+      // Low-interval limit: a 3rd below about C3 sounds muddy, so low roots get root + 7th only.
+      const lhForms = (midiOf(bass) < 48 ? [['P1', seventh]] : [['P1', seventh], ['P1', third]]) as IntervalName[][];
       const lhC = lhForms.map((f) => stackUp(root, f, bass.octave));
       const lh = choose(lhC, prevLh, 48);
       const usedSeventh = midiOf(lh[1]) - midiOf(lh[0]) >= 9;

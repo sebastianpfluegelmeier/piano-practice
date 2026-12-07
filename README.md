@@ -13,6 +13,13 @@ scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 
 
 **Rhythm / coordination**: rhythm reading over a steady LH pulse, polyrhythms (3:2, 4:3), and LH accompaniment patterns (Alberti, stride, waltz…) under a generated RH melody.
 
+## Musical rules for generated material
+
+- Chord drills are short functional progressions in one key (triads → diatonic 7ths → secondary dominants → extensions), not random chords.
+- Rhythm tunes hold one chord tone per bar or half bar over a four-bar I–IV–V–I plan, with an A A B A rhythm form; the LH plays the chord roots.
+- Coordination melodies use chord tones on the beat and steps in between, within an octave, in the same phrase form.
+- Low-interval limit: left-hand shells below C3 use root + 7th only.
+
 ## Runs
 
 Every exercise is 1, 2, 4, 8 or 16 bars long; repetitions are 1×, 2× or 4×. Chord sequences that don't fill the bars evenly hold their last chords longer (tied across the barline).
