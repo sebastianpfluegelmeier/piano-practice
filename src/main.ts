@@ -210,13 +210,15 @@ function continueFlow() {
   if (step?.done) advance(lib, skill, fams(), rng);
   const before = guideSeen();
   loadCurrent();
-  if (cur && !before.has(cur.family.id)) {
-    feedback(`New exercise type: ${cur.family.name}. Read “How to play”, then press Start.`);
+  if (step?.done || !step) {
+    // New exercise: show it first; Start begins the run.
+    if (cur && !before.has(cur.family.id)) feedback(`New exercise type: ${cur.family.name}. Read “How to play”, then press Start.`);
+    else feedback('Next exercise. Have a look, then press Start.');
     return;
   }
-  if (step && !step.done) feedback(step.message);
-  // A new exercise gets a two-bar count-in so there is time to read it.
-  void startRun(step?.done ? 2 : 1);
+  // Same exercise again: straight into the next run.
+  feedback(step.message);
+  void startRun(1);
 }
 
 function feedback(text: string, kind: '' | 'success' | 'error' = '') {
@@ -362,7 +364,8 @@ function syncButtons() {
   listen.textContent = mode === 'listen' ? 'Stop' : 'Listen';
   tryB.textContent = mode === 'try' ? 'Stop trying' : 'Try it';
   tryB.classList.toggle('is-on', mode === 'try');
-  start.textContent = mode === 'run' || mode === 'countin' ? 'Stop' : mode === 'result' ? 'Continue' : 'Start';
+  start.textContent =
+    mode === 'run' || mode === 'countin' ? 'Stop' : mode === 'result' ? (lastStep?.done ? 'Next exercise' : 'Continue') : 'Start';
   const busy = mode === 'run' || mode === 'countin';
   (listen as HTMLButtonElement).disabled = busy;
   (tryB as HTMLButtonElement).disabled = busy;
@@ -637,6 +640,7 @@ async function finishRun() {
   mode = 'result';
   syncButtons();
   lastStep = step;
+  syncButtons();
   showResults(out, before, after, step);
   updateLevelPanel();
   await store.addRun(rec);
@@ -698,7 +702,7 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
       <div class="legend"><span><i style="background:var(--accent)"></i>Right hand</span><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--danger)"></i>Missed</span><span><i style="background:var(--muted);border-radius:1px;height:2px"></i>Velocity</span></div>
     </div>
     <div class="controls" style="grid-column:1/-1;margin-top:0">
-      <span class="step-msg">${esc(step.message)} ${step.done ? 'Continue goes to the next exercise.' : 'Continue starts the next run.'}</span>
+      <span class="step-msg">${esc(step.message)} ${step.done ? '“Next exercise” shows the next one; Start begins it.' : 'Continue starts the next run.'}</span>
     </div>`;
   const fig = $('#chart-fig');
   const draw = () => drawChart(fig.querySelector('svg')!, out, fig.clientWidth, fig.clientHeight);
