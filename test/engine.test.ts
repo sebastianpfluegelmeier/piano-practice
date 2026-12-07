@@ -187,3 +187,21 @@ describe('musical lengths', () => {
     expect(out.scores.notes).toBe(100);
   });
 });
+
+describe('five-finger tunes', () => {
+  it('rhythm exercises use simple stepwise tunes with fingering', async () => {
+    const { fiveFingerMelody } = await import('../src/families/rhythm');
+    for (let s = 0; s < 50; s++) {
+      const m = fiveFingerMelody(makeRng(s), 20);
+      expect(m.every((d) => d >= 0 && d <= 4)).toBe(true);
+      expect(m[m.length - 1]).toBe(0);
+      for (let i = 1; i < m.length - 1; i++) expect(Math.abs(m[i] - m[i - 1])).toBeLessThanOrEqual(2);
+    }
+    const f = FAMILIES.find((x) => x.id === 'rhythm')!;
+    const ex = f.build({ tier: 2, lhPulse: true, poly: 'none', seed: 4, key: makeKey('G', 'major'), melody: true }, 90);
+    const rh = ex.events.filter((e) => e.hand === 'R');
+    expect(new Set(rh.map((e) => e.midi)).size).toBeGreaterThan(2);
+    expect(rh.every((e) => e.finger! >= 1 && e.finger! <= 5)).toBe(true);
+    expect(ex.events.filter((e) => e.hand === 'L').every((e) => typeof e.finger === 'number')).toBe(true);
+  });
+});

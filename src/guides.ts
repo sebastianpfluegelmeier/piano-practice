@@ -177,6 +177,7 @@ const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; 
   rhythm: {
     what: 'Reading rhythms and keeping time, independent of pitches.',
     how: [
+      '<b>Five-finger position:</b> each finger gets its own key and the hand does not move. Right hand: thumb on the tonic up to 5 on the fifth note; left hand: 5 on the tonic up to the thumb on the fifth note. The finger numbers in the score tell you which finger plays.',
       'Count the subdivisions out loud: eighths "1 & 2 &", sixteenths "1 e & a", triplets "1-trip-let".',
       'Rests are part of the rhythm: release on time.',
       'With a left-hand pulse, the LH is your metronome. Keep it absolutely steady and fit the right hand on top.',
@@ -346,6 +347,9 @@ export function guideHtml(ex: Exercise): string {
       break;
     case 'chords':
     case 'progression': figs = chordFigure(ex); break;
+    case 'rhythm':
+      if (ex.params.melody) figs = eventFigures(ex, ex.totalBeats, (h) => `${h === 'R' ? 'Right' : 'Left'} hand: five-finger position`);
+      break;
     case 'coordination': figs = eventFigures(ex, ex.beatsPerBar, (h) => (h === 'L' ? 'Left hand: first bar' : 'Right hand: first bar')).slice(-1); break;
     default: break;
   }

@@ -1102,9 +1102,16 @@ async function loadState() {
   settings = await store.loadSettings();
   skill = await store.loadSkill();
   lib = await store.loadLibrary();
-  // Chord exercises made before chord counts were staged (always 8 chords): replace unfinished ones.
+  // Replace unfinished exercises made by older generators (8-chord drills, one-key rhythms).
   const stale = new Set(
-    lib.items.filter((i) => i.family === 'chords' && i.status === 'learning' && i.masteredAt === undefined && i.params?.count === undefined).map((i) => i.id),
+    lib.items
+      .filter(
+        (i) =>
+          i.status === 'learning' &&
+          i.masteredAt === undefined &&
+          ((i.family === 'chords' && i.params?.count === undefined) || (i.family === 'rhythm' && i.params?.melody === undefined)),
+      )
+      .map((i) => i.id),
   );
   if (stale.size) {
     lib.items = lib.items.filter((i) => !stale.has(i.id));

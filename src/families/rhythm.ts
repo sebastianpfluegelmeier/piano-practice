@@ -63,21 +63,64 @@ export function rhythmLine(rng: Rng, tier: number, bars: number, bpb: number): {
 
 const TIER_DENSITY = [1, 2, 4, 4, 6];
 
+/**
+ * A simple tune inside a five-finger position (scale degrees 0–4): mostly steps,
+ * the odd skip of a third, never the same note three times, ending on the tonic.
+ */
+export function fiveFingerMelody(rng: Rng, count: number): number[] {
+  const out: number[] = [];
+  let cur = weighted(rng, [{ item: 0, w: 3 }, { item: 2, w: 1.5 }, { item: 4, w: 1 }]);
+  for (let i = 0; i < count; i++) {
+    if (i > 0) {
+      let next = cur;
+      for (let tries = 0; tries < 8; tries++) {
+        const step = weighted(rng, [{ item: -1, w: 3 }, { item: 1, w: 3 }, { item: -2, w: 1 }, { item: 2, w: 1 }, { item: 0, w: 0.8 }]);
+        next = Math.min(4, Math.max(0, cur + step));
+        const triple = i >= 2 && out[i - 1] === next && out[i - 2] === next;
+        if (!triple) break;
+      }
+      cur = next;
+    }
+    out.push(cur);
+  }
+  if (count > 1) out[count - 1] = 0;
+  return out;
+}
+
 // ---------------------------------------------------------------- Rhythm reading
 
-interface RhythmP { tier: 0 | 1 | 2 | 3 | 4; lhPulse: boolean; poly: 'none' | '3:2' | '4:3'; seed: number }
+interface RhythmP {
+  tier: 0 | 1 | 2 | 3 | 4;
+  lhPulse: boolean;
+  poly: 'none' | '3:2' | '4:3';
+  seed: number;
+  key?: Key;
+  melody?: boolean; // five-finger tune instead of a single key
+}
 
 export const rhythm: Family<RhythmP> = {
   id: 'rhythm',
   name: 'Rhythm',
   category: 'Rhythm',
-  blurb: 'Read and play rhythms on one key, against a steady left hand or as polyrhythms.',
+  blurb: 'Read and play rhythms as simple five-finger tunes, against a steady left hand or as polyrhythms.',
   sample(ctx) {
     const { rng } = ctx;
     const poly = weighted(rng, [{ item: 'none' as const, w: 5 }, { item: '3:2' as const, w: 1 }, { item: '4:3' as const, w: 0.7 }]);
-    return { tier: pick(rng, [0, 1, 2, 3, 4] as const), lhPulse: poly !== 'none' || rng() < 0.5, poly, seed: Math.floor(rng() * 1e9) };
+    return {
+      tier: pick(rng, [0, 1, 2, 3, 4] as const),
+      lhPulse: poly !== 'none' || rng() < 0.5,
+      poly,
+      seed: Math.floor(rng() * 1e9),
+      key: sampleKey(ctx),
+      melody: poly === 'none' && rng() < 0.8,
+    };
   },
-  structural: (p) => (p.poly === '3:2' ? 2.2 : p.poly === '4:3' ? 3.2 : 0.5 + p.tier * 0.7 + (p.lhPulse ? 0.6 : 0)),
+  structural: (p) =>
+    p.poly === '3:2'
+      ? 2.2
+      : p.poly === '4:3'
+        ? 3.2
+        : 0.5 + p.tier * 0.7 + (p.lhPulse ? 0.6 : 0) + (p.melody ? 0.3 + (p.key ? keyDifficulty(p.key) * 0.4 : 0) : 0),
   density: (p) => (p.poly === '3:2' ? 3 : p.poly === '4:3' ? 4 : TIER_DENSITY[p.tier]),
   tempo: { ref: 3, slope: 1.4, min: 50, max: 180 },
   maxReps: 2,
@@ -88,6 +131,8 @@ export const rhythm: Family<RhythmP> = {
     const rhP = pitch('G', 4);
     const lhP = pitch('C', 3);
     const bars = 4;
+    const key = p.melody && p.key ? p.key : makeKey('C', 'major');
+    const deg = (d: number, o: number) => scaleDegree(key.tonic, 'major', d, o);
     if (p.poly !== 'none') {
       const [r, l] = p.poly === '3:2' ? [3, 2] : [4, 3];
       for (let beat = 0; beat < bars * 4; beat++) {
@@ -98,26 +143,40 @@ export const rhythm: Family<RhythmP> = {
       }
     } else {
       const line = rhythmLine(rng, p.tier, bars, 4);
+      const tune = p.melody ? fiveFingerMelody(rng, line.length) : [];
       const tups = new Map<number, { id: number; n: number; span: number }>();
-      for (const n of line) {
+      line.forEach((n, i) => {
         let tuplet;
         if (n.tuplet) {
           if (!tups.has(n.tuplet.group)) tups.set(n.tuplet.group, seq.newTuplet(n.tuplet.n, n.tuplet.span));
           tuplet = tups.get(n.tuplet.group);
         }
-        seq.add('R', rhP, n.off, n.dur, { tuplet });
+        if (p.melody) seq.add('R', deg(tune[i], 4), n.off, n.dur, { tuplet, finger: tune[i] + 1 });
+        else seq.add('R', rhP, n.off, n.dur, { tuplet });
+      });
+      if (p.lhPulse) {
+        // LH: a steady broken chord in its own five-finger position (fingers 5-3-1-3).
+        const pat = [0, 2, 4, 2];
+        for (let b = 0; b < bars * 4; b++) {
+          if (p.melody) seq.add('L', deg(pat[b % 4], 3), b, 1, { finger: [5, 3, 1, 3][b % 4] });
+          else seq.add('L', lhP, b, 1);
+        }
       }
-      if (p.lhPulse) for (let b = 0; b < bars * 4; b++) seq.add('L', lhP, b, 1);
     }
     return {
       title: p.poly !== 'none' ? `Polyrhythm ${p.poly}` : `Rhythm · tier ${p.tier + 1}`,
-      subtitle: p.poly !== 'none' ? `RH ${p.poly.split(':')[0]} against LH ${p.poly.split(':')[1]}` : p.lhPulse ? 'RH rhythm over a steady LH pulse' : 'Right hand, one key',
+      subtitle:
+        p.poly !== 'none'
+          ? `RH ${p.poly.split(':')[0]} against LH ${p.poly.split(':')[1]}`
+          : `${p.melody ? `${keyLabel(key)} five-finger tune` : 'Right hand, one key'}${p.lhPulse ? ' over a steady LH' : ''}`,
       instructions:
         p.poly !== 'none'
           ? 'Both hands meet on every beat; in between, each hand keeps its own even grid. Count the beats, not the notes.'
-          : 'Play the rhythm on the written key. Rests are part of the rhythm: release on time.',
-      params: { tier: p.tier, lhPulse: p.lhPulse, poly: p.poly, seed: p.seed },
-      key: makeKey('C', 'major'),
+          : p.melody
+            ? 'Hand in five-finger position: one finger per key, the hand does not move. Read the rhythm first, the notes are simple steps.'
+            : 'Play the rhythm on the written key. Rests are part of the rhythm: release on time.',
+      params: { tier: p.tier, lhPulse: p.lhPulse, poly: p.poly, seed: p.seed, melody: !!p.melody },
+      key,
       beatsPerBar: 4,
       totalBeats: bars * 4,
       events: seq.events,
