@@ -5,7 +5,41 @@ export class Audio {
   volume = 0.6;
   private runGain: GainNode | null = null;
 
+  private mediaEl: HTMLAudioElement | null = null;
+
+  /**
+   * iPad/iPhone silent mode mutes Web Audio, but not media playback. Declaring the audio session
+   * as "playback" (Safari 17+) and keeping a silent looping <audio> element playing puts the page
+   * in the media category, so the metronome stays audible. Must run inside a tap/click.
+   */
+  private keepAudibleInSilentMode() {
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession) nav.audioSession.type = 'playback';
+    } catch {
+      /* not supported */
+    }
+    if (this.mediaEl) {
+      if (this.mediaEl.paused) void this.mediaEl.play().catch(() => undefined);
+      return;
+    }
+    try {
+      const a = document.createElement('audio');
+      a.setAttribute('x-webkit-airplay', 'deny');
+      a.setAttribute('playsinline', '');
+      a.loop = true;
+      a.preload = 'auto';
+      a.src = URL.createObjectURL(silentWav());
+      a.volume = 1;
+      void a.play().catch(() => undefined);
+      this.mediaEl = a;
+    } catch {
+      /* ignore */
+    }
+  }
+
   ensure(): AudioContext {
+    this.keepAudibleInSilentMode();
     if (!this.ctx) {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AC({ latencyHint: 'interactive' });
@@ -115,4 +149,27 @@ export class Audio {
       o.stop(at + Math.min(decay, dur + 0.25) + 0.05);
     }
   }
+}
+
+/** Half a second of silence as a WAV file (8 kHz, 8-bit mono). */
+function silentWav(): Blob {
+  const n = 4000;
+  const buf = new ArrayBuffer(44 + n);
+  const v = new DataView(buf);
+  const str = (o: number, t: string) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF');
+  v.setUint32(4, 36 + n, true);
+  str(8, 'WAVE');
+  str(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true);
+  str(36, 'data');
+  v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128); // 8-bit silence is 128
+  return new Blob([buf], { type: 'audio/wav' });
 }
