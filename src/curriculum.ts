@@ -1,7 +1,7 @@
 // What to practise next: items that are repeated until mastered, blocks of three,
 // spaced review of mastered items, gradual unlocking and staged variants.
 import type { Exercise, FamilyId, RunScores } from './types';
-import { FAMILIES, familyById, generate, retempo } from './engine';
+import { FAMILIES, familyById, generate, retempo, buildExercise } from './engine';
 import { keyId, type Key } from './theory';
 import { keyWeightFn, ratingOf, targetDifficulty, type SkillState } from './skill';
 import type { Rng } from './rng';
@@ -49,6 +49,7 @@ export interface Item {
   streak: number; // clean passes in a row at target tempo
   attempts: number; // runs in the current learning phase
   bestScore: number;
+  sig?: string; // content fingerprint, see signature()
   rough?: number; // rough runs in a row at the current tempo
   timeSpent?: number; // seconds played in the current visit
   lastChance?: boolean;
@@ -197,10 +198,48 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
 
 // ---------------------------------------------------------------- items
 
+/** Fingerprint of what you actually play (notes, rhythm, chords), ignoring tempo. */
+export function signature(ex: Exercise): string {
+  const parts = [
+    ...ex.events.map((e) => `${e.hand}${e.midi}@${e.beat.toFixed(3)}:${e.dur.toFixed(3)}${e.tied ? 't' : ''}`),
+    ...(ex.slots ?? []).map((sl) => `s${sl.required.join('.')}@${sl.beat}`),
+    ...(ex.labels ?? []).map((l) => l.text),
+  ].join(',');
+  let h = 5381;
+  for (let i = 0; i < parts.length; i++) h = ((h * 33) ^ parts.charCodeAt(i)) >>> 0;
+  return `${ex.family}:${h.toString(36)}`;
+}
+
+/** How many recent exercises of a type a new one must differ from. */
+export const AVOID_RECENT = 8;
+
 export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, seed: number): Item {
   const fam = familyById(f);
   const m = masteredCount(lib, f);
-  const g = generate(fam, targetDifficulty(skill, f, rng), seed, keyWeightFn(skill, f), (p) => gate(f, p, m), MAX_TEMPO_PART, (p) => fitStage(f, p, m));
+  const target = targetDifficulty(skill, f, rng);
+  // Never hand out an exercise identical to a recent one of this type (or the one just played):
+  // try other random variants until the notes differ.
+  const recent = new Set(
+    lib.items
+      .filter((i) => i.family === f)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, AVOID_RECENT)
+      .map((i) => {
+        if (i.sig) return i.sig;
+        try {
+          return signature(exerciseOf(i));
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean),
+  );
+  const fresh = (p: any) => !recent.size || !recent.has(signature(buildExercise(fam, p, 60, seed)));
+  let g = generate(fam, target, seed, keyWeightFn(skill, f), (p) => gate(f, p, m) && fresh(p), MAX_TEMPO_PART, (p) => fitStage(f, p, m));
+  if (recent.has(signature(g.exercise))) {
+    // Nothing new within the stage: allow any variant of the type rather than a repeat.
+    g = generate(fam, target, seed, keyWeightFn(skill, f), fresh, MAX_TEMPO_PART, (p) => fitStage(f, p, m));
+  }
   const ex = g.exercise;
   const start = Math.max(fam.tempo.min, Math.round((ex.bpm * START_TEMPO) / 2) * 2);
   return {
@@ -218,6 +257,7 @@ export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, 
     streak: 0,
     attempts: 0,
     bestScore: 0,
+    sig: signature(ex),
     createdAt: Date.now(),
     intervalIdx: 0,
     reviews: 0,

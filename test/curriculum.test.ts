@@ -234,3 +234,23 @@ describe('run limits and early mastery', () => {
     expect(count(6)).toBe(15);
   });
 });
+
+describe('no repeats', () => {
+  it('new exercises differ from the recent ones of the same type', async () => {
+    const { newItem, emptyLibrary, signature, exerciseOf } = await import('../src/curriculum');
+    const { emptySkill } = await import('../src/skill');
+    for (const fam of ['scale', 'thumbUnder', 'chords', 'rhythm'] as const) {
+      const lib = emptyLibrary();
+      const sigs: string[] = [];
+      for (let k = 0; k < 6; k++) {
+        const it = newItem(lib, emptySkill(), fam, makeRng(k), 1000 + k);
+        it.createdAt = k;
+        lib.items.push(it);
+        sigs.push(signature(exerciseOf(it)));
+      }
+      // consecutive items are never identical; mostly all distinct
+      for (let k = 1; k < sigs.length; k++) expect(sigs[k], fam).not.toBe(sigs[k - 1]);
+      expect(new Set(sigs).size, fam).toBeGreaterThanOrEqual(5);
+    }
+  });
+});
