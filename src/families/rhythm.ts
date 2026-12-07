@@ -1,5 +1,5 @@
 import { type Rng, pick, weighted } from '../rng';
-import { keyDifficulty, keyLabel, makeKey, pitch, scaleDegree, addInterval, type Key, type Pitch } from '../theory';
+import { keyDifficulty, keyLabel, makeKey, pitch, scaleDegree, addInterval, midiOf, type Key, type Pitch } from '../theory';
 import { type Family, Seq, sampleKey } from './common';
 
 /** A rhythm cell spans `span` beats; notes are [offset, duration] pairs; rest = no note. */
@@ -163,7 +163,9 @@ export const coordination: Family<CoordP> = {
     const lhArt = p.contrast ? ('legato' as const) : undefined;
     prog.forEach((d, bar) => {
       const b0 = bar * bpb;
-      const [r, t, f] = triad(d, 3);
+      // Keep the accompaniment low: roots above G3 move down an octave.
+      const lo = midiOf(scaleP(d, 3)) > 55 ? 2 : 3;
+      const [r, t, f] = triad(d, lo);
       const add = (ps: Pitch[], off: number, dur: number, finger?: number) => seq.chord('L', ps, b0 + off, dur, { art: lhArt, finger });
       switch (p.lh) {
         case 'block': add([r, t, f], 0, bpb); break;

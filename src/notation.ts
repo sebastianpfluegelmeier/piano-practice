@@ -312,7 +312,8 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       fmt.format(allVoices, Math.max(40, noteW));
       for (const ps of perStave) {
         ps.built.forEach((b, bi) => {
-          const beams = Beam.generateBeams(b.beamable.filter((n) => !(n as StaveNote).isRest?.()), {
+          // Pass every tickable (rests included) so beam groups line up with the beats.
+          const beams = Beam.generateBeams(b.notes as StemmableNote[], {
             groups: [new Fraction(1, 4)],
             maintainStemDirections: ps.built.length > 1,
             stemDirection: ps.built.length > 1 ? (bi === 1 ? -1 : 1) : undefined,
@@ -349,7 +350,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         if (!a.length) anchors.push({ beat: l.beat, x: lx, sys: si });
         labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: si * sysH + sysH - 10, idx: li });
       }
-      if (m === bars - 1 && reps > 1) repeatMark = { x: x + w - 4, y: y0 - 10 };
+      if (m === bars - 1 && reps > 1) repeatMark = { x: x + w - 4, y: si * sysH + 14 };
       x += w;
     });
   });
