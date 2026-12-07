@@ -14,6 +14,7 @@ export interface Settings {
   passThreshold: number;
   unlockAll: boolean;
   fingers: boolean;
+  reps: 'auto' | 1 | 2 | 4;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -27,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   passThreshold: 80,
   unlockAll: false,
   fingers: true,
+  reps: 'auto',
 };
 
 const DB = 'piano-practice';

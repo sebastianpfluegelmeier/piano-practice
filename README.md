@@ -13,6 +13,10 @@ scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 
 
 **Rhythm / coordination**: rhythm reading over a steady LH pulse, polyrhythms (3:2, 4:3), and LH accompaniment patterns (Alberti, stride, waltz…) under a generated RH melody.
 
+## Runs
+
+Each run repeats the pattern back to back: 4× by default, fewer for long patterns so a run stays around a minute (Settings → Repetitions per run). The score shows one pass with repeat signs. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
+
 ## What comes next
 
 - **Blocks of 3** exercises from one type; blocks rotate technique → harmony → rhythm/coordination.

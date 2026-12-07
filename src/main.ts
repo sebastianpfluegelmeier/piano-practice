@@ -4,7 +4,7 @@ import { Audio } from './audio';
 import { Keyboard } from './keyboard';
 import { renderScore, loadNotationFonts, type Rendered } from './notation';
 import { guideHtml } from './guides';
-import { FAMILIES, familyById } from './engine';
+import { FAMILIES, familyById, autoReps, withRepeats } from './engine';
 import type { Family } from './families/common';
 import { scoreRun, type ScoreOutput } from './scoring';
 import { noteRun, applyOutcome, ratingOf, type SkillState } from './skill';
@@ -51,6 +51,7 @@ let played: PlayedNote[] = [];
 let t0Perf = 0;
 let notesDuringRun = 0;
 let lastResult: ScoreOutput | null = null;
+let lastStep: Step | null = null;
 let selectedFamily: FamilyId | null = null;
 
 // ---------------------------------------------------------------- views
@@ -142,7 +143,7 @@ function practiceSkeleton() {
       <button class="quiet-button" id="btn-guide" type="button" aria-expanded="false">How to play</button>
       <button class="quiet-button" id="btn-listen" type="button">Listen</button>
       <button class="quiet-button" id="btn-try" type="button">Try it</button>
-      <button class="primary-button" id="btn-start" type="button">Start with metronome</button>
+      <button class="primary-button" id="btn-start" type="button">Start</button>
       <span class="spacer"></span>
       <button class="quiet-button" id="btn-next" type="button">Skip</button>
     </div>
@@ -152,7 +153,7 @@ function practiceSkeleton() {
   kb.onPress = (m, on) => midi.inject({ type: on ? 'on' : 'off', midi: m, vel: 80, t: now() });
   $('#btn-listen').onclick = () => (mode === 'listen' ? stopAll() : listen());
   $('#btn-try').onclick = () => (mode === 'try' ? stopAll('Stopped.') : startTry());
-  $('#btn-start').onclick = () => (mode === 'run' || mode === 'countin' ? stopAll('Run stopped, nothing recorded.') : void startRun());
+  $('#btn-start').onclick = () => mainAction();
   $('#btn-next').onclick = () => {
     stopAll();
     if (item) skipItem(item);
@@ -196,6 +197,28 @@ function toggleGuide(open?: boolean) {
   }
 }
 
+/** The one big button: Start → Stop → Continue (straight into the next run). */
+function mainAction() {
+  if (mode === 'run' || mode === 'countin') return stopAll('Run stopped, nothing recorded.');
+  if (mode === 'result' && lastStep) return continueFlow();
+  void startRun();
+}
+
+function continueFlow() {
+  const step = lastStep;
+  lastStep = null;
+  if (step?.done) advance(lib, skill, fams(), rng);
+  const before = guideSeen();
+  loadCurrent();
+  if (cur && !before.has(cur.family.id)) {
+    feedback(`New exercise type: ${cur.family.name}. Read “How to play”, then press Start.`);
+    return;
+  }
+  if (step && !step.done) feedback(step.message);
+  // A new exercise gets a two-bar count-in so there is time to read it.
+  void startRun(step?.done ? 2 : 1);
+}
+
 function feedback(text: string, kind: '' | 'success' | 'error' = '') {
   const f = $('#feedback');
   f.textContent = text;
@@ -213,7 +236,7 @@ function loadCurrent(msg?: string) {
   ensureBlock(lib, skill, fams(), rng);
   item = currentItem(lib, skill, rng, randomSeed());
   if (!item) return;
-  cur = { family: familyById(item.family), params: item.params, ex: exerciseOf(item), rendered: null };
+  cur = { family: familyById(item.family), params: item.params, ex: repeated(item), rendered: null };
   lastResult = null;
   showExercise();
   if (msg) feedback(msg);
@@ -233,10 +256,24 @@ function changeTempo(dir: number) {
   const step = cur.ex.bpm < 80 ? 4 : 8;
   const f = cur.family;
   item.bpm = Math.min(f.tempo.max, Math.max(f.tempo.min, item.bpm + dir * step));
-  cur.ex = exerciseOf(item);
+  cur.ex = repeated(item);
   lastResult = null;
   showExercise();
   void saveLib();
+}
+
+/** The item's exercise, repeated back to back (4× unless the pattern is long). */
+function repeated(it: Item) {
+  const base = exerciseOf(it);
+  return withRepeats(base, settings.reps === 'auto' ? autoReps(base) : settings.reps);
+}
+
+/** SVG element for an event (or chord slot) index; repeats map onto the one drawn pass. */
+function elOf(i: number): Element | undefined {
+  if (!cur?.rendered) return undefined;
+  const ex = cur.ex;
+  const n = ex.slots ? ex.baseSlots : ex.baseEvents;
+  return cur.rendered.els.get(n ? i % n : i);
 }
 
 function updateLevelPanel() {
@@ -273,10 +310,11 @@ function showExercise() {
   $('#ex-bpm').textContent = String(ex.bpm);
   $('#ex-instr').textContent = ex.instructions;
   const tags = [
-    `${ex.beatsPerBar}/4 · ${ex.totalBeats / ex.beatsPerBar} bar${ex.totalBeats / ex.beatsPerBar === 1 ? '' : 's'}`,
+    `${ex.beatsPerBar}/4 · ${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar} bar${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar === 1 ? '' : 's'}`,
     ex.dynamics === 'shape' ? `Dynamics: ${ex.dynamicsText ?? 'shaped'}` : 'Dynamics: even',
   ];
-  $('#ex-meta').innerHTML = tags.map((t, i) => `<span class="tag${i === 1 ? ' accent' : ''}">${esc(t)}</span>`).join('');
+  if ((ex.reps ?? 1) > 1) tags.unshift(`${ex.reps}× in a row`);
+  $('#ex-meta').innerHTML = tags.map((t) => `<span class="tag${t.startsWith('Dynamics') ? ' accent' : ''}">${esc(t)}</span>`).join('');
   ($('#tempo-down') as HTMLButtonElement).disabled = ex.bpm <= family.tempo.min;
   ($('#tempo-up') as HTMLButtonElement).disabled = ex.bpm >= family.tempo.max;
   $('#results').hidden = true;
@@ -321,8 +359,7 @@ function syncButtons() {
   listen.textContent = mode === 'listen' ? 'Stop' : 'Listen';
   tryB.textContent = mode === 'try' ? 'Stop trying' : 'Try it';
   tryB.classList.toggle('is-on', mode === 'try');
-  start.textContent = mode === 'run' || mode === 'countin' ? 'Stop' : 'Start with metronome';
-  (start as HTMLButtonElement).disabled = mode === 'result';
+  start.textContent = mode === 'run' || mode === 'countin' ? 'Stop' : mode === 'result' ? 'Continue' : 'Start';
   const busy = mode === 'run' || mode === 'countin';
   (listen as HTMLButtonElement).disabled = busy;
   (tryB as HTMLButtonElement).disabled = busy;
@@ -354,6 +391,8 @@ function stopAll(msg?: string) {
 function placeCursor(beat: number) {
   const r = cur?.rendered;
   if (!r || !r.anchors.length) return;
+  const base = cur!.ex.baseBeats ?? cur!.ex.totalBeats;
+  if ((cur!.ex.reps ?? 1) > 1) beat = Math.min(beat, cur!.ex.totalBeats - 1e-6) % base;
   const svgW = r.svg.viewBox.baseVal.width;
   const scale = r.svg.clientWidth / svgW;
   let i = 0;
@@ -388,18 +427,19 @@ function listen() {
     const at = t0 + beat * beatSec;
     if (!midi.send(m, vel, audio.perfAt(at), dur * beatSec * 1000 * 0.95)) audio.note(m, vel, at, dur * beatSec);
   };
+  const oneBeats = ex.baseBeats ?? ex.totalBeats;
   if (ex.slots) {
-    for (const s of ex.slots) {
+    for (const s of ex.slots.slice(0, ex.baseSlots || undefined)) {
       const root = 48 + mod(s.required[0] - 3, 12);
       play(root, 70, s.beat, s.dur);
       for (const pc of s.required) play(60 + pc, 70, s.beat, s.dur);
     }
-  } else for (const e of ex.events) play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
+  } else for (const e of ex.events.slice(0, ex.baseEvents || undefined)) play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
   mode = 'listen';
   syncButtons();
   const tick = () => {
     const beat = (now() - p0) / (beatSec * 1000);
-    if (beat > ex.totalBeats + 0.5) return stopAll();
+    if (beat > oneBeats + 0.5) return stopAll();
     if (beat >= 0) placeCursor(beat);
     raf = requestAnimationFrame(tick);
   };
@@ -423,10 +463,10 @@ function startTry() {
   $('#results').hidden = true;
   const { ex } = cur;
   const groups: WaitGroup[] = [];
-  if (ex.slots) ex.slots.forEach((s, i) => groups.push({ idx: [i], midis: new Set(), pcs: new Set(s.required), beat: s.beat }));
+  if (ex.slots) ex.slots.slice(0, ex.baseSlots || undefined).forEach((s, i) => groups.push({ idx: [i], midis: new Set(), pcs: new Set(s.required), beat: s.beat }));
   else {
     const map = new Map<number, WaitGroup>();
-    ex.events.forEach((e, i) => {
+    ex.events.slice(0, ex.baseEvents || undefined).forEach((e, i) => {
       const k = Math.round(e.beat * 1000);
       const g = map.get(k) ?? { idx: [], midis: new Set<number>(), pcs: null, beat: e.beat };
       g.idx.push(i);
@@ -447,7 +487,7 @@ function showWaitGroup() {
   const g = wait.groups[wait.gi];
   for (const el of cur.rendered.els.values()) el.classList.remove('is-current');
   if (!g) return;
-  for (const i of g.idx) cur.rendered.els.get(i)?.classList.add('is-current');
+  for (const i of g.idx) elOf(i)?.classList.add('is-current');
   if (settings.hints) kb.setHints(g.pcs ? [...g.pcs].map((pc) => 60 + pc) : g.midis);
   placeCursor(g.beat);
 }
@@ -467,7 +507,7 @@ function waitNote(m: number) {
   const need = g.pcs ?? g.midis;
   if ([...need].every((x) => wait!.got.has(x))) {
     for (const i of g.idx) {
-      const el = cur.rendered?.els.get(i);
+      const el = elOf(i);
       el?.classList.remove('is-current');
       el?.classList.add('is-done');
     }
@@ -490,7 +530,7 @@ function waitNote(m: number) {
 
 // ---------------------------------------------------------------- scored run
 
-async function startRun() {
+async function startRun(countInBars = 1) {
   if (!cur) return;
   stopAll();
   clearMarks();
@@ -500,7 +540,7 @@ async function startRun() {
   audio.volume = settings.metronome;
   const { ex } = cur;
   const beatSec = 60 / ex.bpm;
-  const countIn = ex.beatsPerBar;
+  const countIn = ex.beatsPerBar * countInBars;
   const t0 = ctx.currentTime + 0.35 + countIn * beatSec;
   audio.clicks(t0, beatSec, -countIn, ex.totalBeats, ex.beatsPerBar);
   t0Perf = audio.perfAt(t0);
@@ -593,6 +633,7 @@ async function finishRun() {
   runs.push(rec);
   mode = 'result';
   syncButtons();
+  lastStep = step;
   showResults(out, before, after, step);
   updateLevelPanel();
   await store.addRun(rec);
@@ -603,7 +644,15 @@ async function finishRun() {
 function paintResults(out: ScoreOutput) {
   if (!cur?.rendered) return;
   clearMarks();
-  for (const r of out.results) cur.rendered.els.get(r.eventIndex)?.classList.add(`r-${r.status}`);
+  const rank = { ok: 0, off: 1, missed: 2 } as const;
+  const worst = new Map<Element, keyof typeof rank>();
+  for (const r of out.results) {
+    const el = elOf(r.eventIndex);
+    if (!el) continue;
+    const prev = worst.get(el);
+    if (!prev || rank[r.status] > rank[prev]) worst.set(el, r.status);
+  }
+  for (const [el, st] of worst) el.classList.add(`r-${st}`);
 }
 
 function showResults(out: ScoreOutput, before: number, after: number, step: Step) {
@@ -646,15 +695,8 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
       <div class="legend"><span><i style="background:var(--accent)"></i>Right hand</span><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--danger)"></i>Missed</span><span><i style="background:var(--muted);border-radius:1px;height:2px"></i>Velocity</span></div>
     </div>
     <div class="controls" style="grid-column:1/-1;margin-top:0">
-      <span class="step-msg">${esc(step.message)}</span>
-      <span class="spacer"></span>
-      <button class="primary-button" id="r-next" type="button">${step.done ? 'Next exercise' : 'Continue'}</button>
+      <span class="step-msg">${esc(step.message)} ${step.done ? 'Continue goes to the next exercise.' : 'Continue starts the next run.'}</span>
     </div>`;
-  $('#r-next').onclick = () => {
-    if (step.done) advance(lib, skill, fams(), rng);
-    loadCurrent();
-    if (!step.done) feedback(step.message, good ? 'success' : '');
-  };
   const fig = $('#chart-fig');
   const draw = () => drawChart(fig.querySelector('svg')!, out, fig.clientWidth, fig.clientHeight);
   const ro = new ResizeObserver(draw);
@@ -893,6 +935,9 @@ function renderSettings() {
       <div class="form-grid">
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
         <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
+        <label class="field"><span>Repetitions per run</span>
+          <select id="s-reps">${opt('auto', 'Auto: 4×, fewer for long patterns (about 1 minute max)', String(settings.reps))}${opt('1', 'Once', String(settings.reps))}${opt('2', '2×', String(settings.reps))}${opt('4', '4×', String(settings.reps))}</select>
+        </label>
         <label class="field"><span>Pass mark</span>
           <select id="s-pass">${[70, 75, 80, 85, 90].map((v) => opt(String(v), `${v} overall (and 90 % notes)`, String(settings.passThreshold))).join('')}</select>
         </label>
@@ -934,6 +979,15 @@ function renderSettings() {
   ($('#s-hints') as HTMLInputElement).onchange = (e) => {
     settings.hints = (e.target as HTMLInputElement).checked;
     void saveSettings();
+  };
+  ($('#s-reps') as HTMLSelectElement).onchange = (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    settings.reps = v === 'auto' ? 'auto' : (Number(v) as 1 | 2 | 4);
+    void saveSettings();
+    if (item && mode !== 'run' && mode !== 'countin') {
+      cur!.ex = repeated(item);
+      lastResult = null;
+    }
   };
   ($('#s-fingers') as HTMLInputElement).onchange = (e) => {
     settings.fingers = (e.target as HTMLInputElement).checked;
@@ -1054,7 +1108,7 @@ void boot();
   startRun,
   lib: () => lib,
   item: () => item,
-  next: () => $('#r-next').click(),
+  next: () => mainAction(),
   midi,
   current: () => cur,
   t0: () => t0Perf,

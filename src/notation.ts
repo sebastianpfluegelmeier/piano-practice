@@ -167,8 +167,20 @@ function buildVoice(
 
 const diatonic = (e: NoteEvent) => e.pitch.octave * 7 + e.pitch.letter;
 
-export function renderScore(container: HTMLElement, ex: Exercise, width: number, opts: { fingers?: boolean } = {}): Rendered {
+export function renderScore(container: HTMLElement, full: Exercise, width: number, opts: { fingers?: boolean } = {}): Rendered {
   showFingers = opts.fingers ?? true;
+  const reps = full.reps ?? 1;
+  // Draw one pass; repeats are shown with repeat barlines and "×n".
+  const ex: Exercise =
+    reps > 1
+      ? {
+          ...full,
+          events: full.events.slice(0, full.baseEvents),
+          slots: full.slots?.slice(0, full.baseSlots),
+          labels: full.labels?.filter((l) => l.beat < (full.baseBeats ?? full.totalBeats) - 1e-6),
+          totalBeats: full.baseBeats ?? full.totalBeats,
+        }
+      : full;
   container.innerHTML = '';
   const bpb = ex.beatsPerBar;
   const bars = Math.round(ex.totalBeats / bpb);
@@ -227,6 +239,7 @@ export function renderScore(container: HTMLElement, ex: Exercise, width: number,
   const laneGroups = (list: typeof R, voice: 0 | 1, m0: number, m1: number) =>
     groupsOf(list.filter((x) => x.e.voice === voice && x.e.beat >= m0 - EPS && x.e.beat < m1 - EPS));
   const tupletNums: { x: number; y: number; text: string }[] = [];
+  let repeatMark: { x: number; y: number } | null = null;
   const labelPos: { beat: number; x: number; y: number; text: string; roman?: string; ry: number; idx: number }[] = [];
 
   systems.forEach((ms, si) => {
@@ -250,7 +263,8 @@ export function renderScore(container: HTMLElement, ex: Exercise, width: number,
           st.addClef(clef).addKeySignature(keySpec);
           if (si === 0) st.addTimeSignature(`${bpb}/4`);
         }
-        if (m === bars - 1) st.setEndBarType(BarlineType.END);
+        if (m === bars - 1) st.setEndBarType(reps > 1 ? BarlineType.REPEAT_END : BarlineType.END);
+        if (m === 0 && reps > 1) st.setBegBarType(BarlineType.REPEAT_BEGIN);
         staves[h] = st;
       }
       const startX = Math.max(...Object.values(staves).map((s) => s!.getNoteStartX()));
@@ -261,7 +275,7 @@ export function renderScore(container: HTMLElement, ex: Exercise, width: number,
           new StaveConnector(staves.R!, staves.L!).setType('brace').setContext(ctx).draw();
           new StaveConnector(staves.R!, staves.L!).setType('singleLeft').setContext(ctx).draw();
         }
-        new StaveConnector(staves.R!, staves.L!).setType(m === bars - 1 ? 'boldDoubleRight' : 'singleRight').setContext(ctx).draw();
+        new StaveConnector(staves.R!, staves.L!).setType(m === bars - 1 && reps === 1 ? 'boldDoubleRight' : 'singleRight').setContext(ctx).draw();
       }
 
       const allVoices: Voice[] = [];
@@ -335,9 +349,20 @@ export function renderScore(container: HTMLElement, ex: Exercise, width: number,
         if (!a.length) anchors.push({ beat: l.beat, x: lx, sys: si });
         labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: si * sysH + sysH - 10, idx: li });
       }
+      if (m === bars - 1 && reps > 1) repeatMark = { x: x + w - 4, y: y0 - 10 };
       x += w;
     });
   });
+  const rm = repeatMark as { x: number; y: number } | null;
+  if (rm) {
+    const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    t.setAttribute('x', String(rm.x));
+    t.setAttribute('y', String(rm.y));
+    t.setAttribute('class', 'repeat-label');
+    t.setAttribute('text-anchor', 'end');
+    t.textContent = `play ${reps}×`;
+    svg.appendChild(t);
+  }
 
   // Draw chord symbols and roman numerals as plain SVG text.
   const NS = 'http://www.w3.org/2000/svg';

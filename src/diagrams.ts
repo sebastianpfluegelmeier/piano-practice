@@ -80,29 +80,54 @@ export function keyboardFigure(marks: Mark[], hand: Hand | 'both', title: string
     ${parts.join('')}</svg></figure>`;
 }
 
-/** Both hands seen from above, fingers numbered 1 (thumb) to 5 (little finger). */
+/** Both hands seen from above (palms down), fingers numbered 1 (thumb) to 5 (little finger). */
 export function fingerNumbersFigure(): string {
-  const hand = (cx: number, mirror: boolean, label: string, color: string) => {
-    const s = mirror ? -1 : 1;
-    // finger: [x offset, length, width]; index 0 = thumb
-    const f: [number, number, number][] = [[-46, 38, 17], [-22, 62, 15], [0, 70, 15], [21, 64, 15], [40, 50, 13]];
-    const palmY = 92;
+  // Right hand geometry in local coordinates (thumb on the left); the left hand is mirrored.
+  const fingers: { n: number; x: number; top: number }[] = [
+    { n: 2, x: -28.5, top: -60 },
+    { n: 3, x: -9.5, top: -70 },
+    { n: 4, x: 9.5, top: -63 },
+    { n: 5, x: 28, top: -44 },
+  ];
+  const fw = 17;
+  const thumb = { baseX: -33, baseY: 46, len: 50, w: 21, angle: -48 };
+  const shapes = (mirror: boolean) => {
+    const sx = (x: number) => (mirror ? -x : x);
     const out: string[] = [];
-    out.push(`<rect x="${cx - 44 - s * 3}" y="${palmY}" width="88" height="60" rx="22" class="palm"/>`);
-    f.forEach(([dx, len, w], i) => {
-      const x = cx + s * dx;
-      const isThumb = i === 0;
-      const y = isThumb ? palmY + 18 - len + 10 : palmY + 8 - len;
-      const rot = isThumb ? `rotate(${s * -28} ${x} ${palmY + 30})` : '';
-      out.push(`<rect x="${x - w / 2}" y="${y}" width="${w}" height="${len + 14}" rx="${w / 2}" class="finger" transform="${rot}"/>`);
-      const tipX = isThumb ? x + s * -14 : x;
-      const tipY = isThumb ? y + 6 : y + 9;
-      out.push(`<circle cx="${tipX}" cy="${tipY}" r="10" fill="${color}"/><text x="${tipX}" y="${tipY + 4.5}" class="fing">${i + 1}</text>`);
-    });
-    out.push(`<text x="${cx}" y="${palmY + 82}" class="kname">${label}</text>`);
+    out.push(`<rect x="-41" y="0" width="82" height="74" rx="20"/>`);
+    out.push(`<rect x="-28" y="56" width="56" height="44" rx="10"/>`);
+    for (const f of fingers) out.push(`<rect x="${sx(f.x) - fw / 2}" y="${f.top}" width="${fw}" height="${-f.top + 22}" rx="${fw / 2}"/>`);
+    const ang = mirror ? -thumb.angle : thumb.angle;
+    out.push(
+      `<rect x="${sx(thumb.baseX) - thumb.w / 2}" y="${thumb.baseY - thumb.len}" width="${thumb.w}" height="${thumb.len + 8}" rx="${thumb.w / 2}" transform="rotate(${ang} ${sx(thumb.baseX)} ${thumb.baseY})"/>`,
+    );
     return out.join('');
   };
-  return `<figure class="kfig hands"><svg viewBox="0 0 340 186" role="img" aria-label="Finger numbers: thumb is 1, little finger is 5, in both hands">
-    ${hand(80, true, 'Left hand', 'var(--left)')}${hand(250, false, 'Right hand', 'var(--accent)')}
-  </svg><figcaption>Thumb = 1 … little finger = 5, the same in both hands.</figcaption></figure>`;
+  const tips = (mirror: boolean, color: string) => {
+    const sx = (x: number) => (mirror ? -x : x);
+    const out: string[] = [];
+    for (const f of fingers) {
+      const cx = sx(f.x);
+      const cy = f.top + 11;
+      out.push(`<circle cx="${cx}" cy="${cy}" r="8.5" fill="${color}"/><text x="${cx}" y="${cy + 4}" class="fing">${f.n}</text>`);
+    }
+    // Thumb tip: rotate the tip point around the thumb base.
+    const a = ((mirror ? -thumb.angle : thumb.angle) * Math.PI) / 180;
+    const bx = sx(thumb.baseX);
+    const dy = -(thumb.len - 12);
+    const tx = bx - dy * Math.sin(a);
+    const ty = thumb.baseY + dy * Math.cos(a);
+    out.push(`<circle cx="${tx}" cy="${ty}" r="8.5" fill="${color}"/><text x="${tx}" y="${ty + 4}" class="fing">1</text>`);
+    return out.join('');
+  };
+  const hand = (cx: number, mirror: boolean, label: string, color: string) => `
+    <g transform="translate(${cx} 92)">
+      <g class="hand-outline">${shapes(mirror)}</g>
+      <g class="hand-fill">${shapes(mirror)}</g>
+      ${tips(mirror, color)}
+      <text x="0" y="126" class="kname">${label}</text>
+    </g>`;
+  return `<figure class="kfig hands"><svg viewBox="0 0 340 232" style="max-width:380px" role="img" aria-label="Finger numbers: thumb is 1, little finger is 5, in both hands">
+    ${hand(88, true, 'Left hand', 'var(--left)')}${hand(252, false, 'Right hand', 'var(--accent)')}
+  </svg><figcaption>Palms down. Thumb = 1 … little finger = 5, the same in both hands.</figcaption></figure>`;
 }

@@ -112,3 +112,19 @@ describe('scoring', () => {
     expect(out.scores.dynamics!).toBeLessThan(30);
   });
 });
+
+describe('repetitions', () => {
+  it('repeats events back to back and scores all of them', async () => {
+    const { withRepeats, autoReps } = await import('../src/engine');
+    const f = FAMILIES.find((x) => x.id === 'scale')!;
+    const { exercise: base } = generate(f, 2, 3);
+    const n = autoReps(base);
+    expect(n).toBeGreaterThanOrEqual(1);
+    const ex = withRepeats(base, 4);
+    expect(ex.events.length).toBe(base.events.length * 4);
+    expect(ex.totalBeats).toBe(base.totalBeats * 4);
+    const out = scoreRun(ex, perfect(ex, 8, makeRng(1)));
+    expect(out.scores.notes).toBe(100);
+    expect(out.scores.matched).toBe(ex.events.length);
+  });
+});

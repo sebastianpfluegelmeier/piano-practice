@@ -98,3 +98,34 @@ export function generate(
 export function retempo(f: Family, p: unknown, bpm: number, seed: number): Exercise {
   return buildExercise(f, p, Math.min(f.tempo.max, Math.max(f.tempo.min, bpm)), seed);
 }
+
+/** How many times to repeat a pattern in one run: up to 4, keeping a run under about a minute. */
+export function autoReps(ex: Exercise, maxReps = 4, maxSeconds = 60): number {
+  const secs = (ex.totalBeats * 60) / ex.bpm;
+  return Math.max(1, Math.min(maxReps, Math.floor(maxSeconds / Math.max(1, secs))));
+}
+
+/** Repeat the exercise n times back to back (events, chord slots and labels). */
+export function withRepeats(ex: Exercise, n: number): Exercise {
+  if (n <= 1) return { ...ex, reps: 1, baseBeats: ex.totalBeats, baseEvents: ex.events.length, baseSlots: ex.slots?.length ?? 0 };
+  const T = ex.totalBeats;
+  const events = [];
+  for (let k = 0; k < n; k++) {
+    for (const e of ex.events) {
+      events.push({ ...e, beat: e.beat + k * T, tuplet: e.tuplet ? { ...e.tuplet, id: e.tuplet.id + k * 100000 } : undefined });
+    }
+  }
+  const slots = ex.slots ? Array.from({ length: n }, (_, k) => ex.slots!.map((s) => ({ ...s, beat: s.beat + k * T }))).flat() : undefined;
+  const labels = ex.labels ? Array.from({ length: n }, (_, k) => ex.labels!.map((l) => ({ ...l, beat: l.beat + k * T }))).flat() : undefined;
+  return {
+    ...ex,
+    events,
+    slots,
+    labels,
+    totalBeats: T * n,
+    reps: n,
+    baseBeats: T,
+    baseEvents: ex.events.length,
+    baseSlots: ex.slots?.length ?? 0,
+  };
+}

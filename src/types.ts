@@ -61,6 +61,11 @@ export interface Exercise {
   dynamicsText?: string;
   difficulty: number;
   structural: number;
+  /** Repetitions in one run; events/slots/labels hold all of them, one after another. */
+  reps?: number;
+  baseBeats?: number;
+  baseEvents?: number;
+  baseSlots?: number;
 }
 
 export interface PlayedNote {
