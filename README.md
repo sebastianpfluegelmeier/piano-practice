@@ -24,6 +24,7 @@ Each run repeats the pattern back to back: 4× by default, fewer for long patter
 - **Spaced review**: mastered exercises come back after 1, 3, 7, 14 and 30 days (then every 30). A review needs one clean run at full tempo; a miss sends it back to learning. At most one review per block, as the warm-up.
 - **Gradual unlocking**: you start with scales, thumb under, chord voicings and rhythm; one more type unlocks per 3 mastered exercises (or tick "unlock all" in Settings).
 - **Learning path inside a type**: keys open along the circle of fifths (2 at first, +1 per mastered exercise); one hand before hands together, legato before staccato, triads before 7th chords, simple rhythms before polyrhythms (a new stage every 2 masteries).
+- Chord drills and progressions start with 2–3 chords and grow to 4, 6 and 8; chord roots start with C, G and F and widen along the circle of fifths.
 - Levels change when an exercise is mastered, parked or reviewed, not on every repeat.
 
 ## How to play

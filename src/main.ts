@@ -1067,6 +1067,15 @@ async function loadState() {
   settings = await store.loadSettings();
   skill = await store.loadSkill();
   lib = await store.loadLibrary();
+  // Chord exercises made before chord counts were staged (always 8 chords): replace unfinished ones.
+  const stale = new Set(
+    lib.items.filter((i) => i.family === 'chords' && i.status === 'learning' && i.masteredAt === undefined && i.params?.count === undefined).map((i) => i.id),
+  );
+  if (stale.size) {
+    lib.items = lib.items.filter((i) => !stale.has(i.id));
+    const b = lib.session.block;
+    if (b) b.slots = b.slots.map((id) => (id && stale.has(id) ? null : id));
+  }
   runs = await store.allRuns();
   midi.inputId = settings.inputId;
   midi.outputId = settings.outputId;

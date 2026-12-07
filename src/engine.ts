@@ -53,6 +53,7 @@ export function generate(
   keyWeight: Ctx['keyWeight'] = () => 1,
   accept: (p: any) => boolean = () => true,
   maxTempo = Infinity,
+  adjust: (p: any) => any = (p) => p,
 ): Generated {
   const rng = makeRng(seed);
   const ctx: Ctx = { rng, keyWeight };
@@ -60,7 +61,7 @@ export function generate(
   const cands: Cand[] = [];
   const rejected: Cand[] = [];
   for (let i = 0; i < 400 && cands.length < 40; i++) {
-    const p = f.sample(ctx);
+    const p = adjust(f.sample(ctx));
     const s = f.structural(p);
     const c = { p, s, lo: s + tempoDifficulty(f, p, f.tempo.min), hi: s + tempoDifficulty(f, p, f.tempo.max) };
     if (accept(p)) cands.push(c);

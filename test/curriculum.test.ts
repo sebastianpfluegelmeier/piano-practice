@@ -144,3 +144,30 @@ describe('curriculum', () => {
     expect(cats.slice(0, 3)).toEqual(['Technique', 'Harmony', 'Rhythm']);
   });
 });
+
+describe('chord sequences', () => {
+  it('start with 2–3 chords on roots with few accidentals, then grow', async () => {
+    const { newItem, exerciseOf, emptyLibrary } = await import('../src/curriculum');
+    const { emptySkill } = await import('../src/skill');
+    const lib = emptyLibrary();
+    for (let k = 0; k < 20; k++) {
+      const it = newItem(lib, emptySkill(), 'chords', makeRng(k), 500 + k);
+      const ex = exerciseOf(it);
+      expect(ex.labels!.length).toBeLessThanOrEqual(3);
+      for (const l of ex.labels!) expect(l.text).toMatch(/^[CGF](?![♯♭])/);
+    }
+    // after 6 mastered chord items (stage 3) up to 8 chords and more roots are possible
+    for (let i = 0; i < 6; i++) lib.items.push({ family: 'chords', masteredAt: 1, status: 'mastered' } as never);
+    const counts = new Set<number>();
+    for (let k = 0; k < 40; k++) counts.add(exerciseOf(newItem(lib, { ...emptySkill(), ratings: { chords: 6 } }, 'chords', makeRng(100 + k), 900 + k)).labels!.length);
+    expect(Math.max(...counts)).toBeGreaterThan(4);
+  });
+  it('progressions start short too', async () => {
+    const { newItem, exerciseOf, emptyLibrary } = await import('../src/curriculum');
+    const { emptySkill } = await import('../src/skill');
+    for (let k = 0; k < 15; k++) {
+      const ex = exerciseOf(newItem(emptyLibrary(), emptySkill(), 'progression', makeRng(k), 50 + k));
+      expect(ex.labels!.length).toBeLessThanOrEqual(3);
+    }
+  });
+});

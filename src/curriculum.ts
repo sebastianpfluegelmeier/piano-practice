@@ -114,6 +114,23 @@ export function allowedKeys(mastered: number): Set<string> {
   return new Set([...MAJOR_PATH.slice(0, n), ...MINOR_PATH.slice(0, Math.max(1, n - 2))]);
 }
 
+/** Chords per sequence: 2–3 at first, then 4, 6, 8. */
+export const maxChords = (stage: number) => [3, 4, 6, 8][Math.min(3, stage)];
+
+/** Shrink sequence length and root range to the stage instead of rejecting the sample. */
+export function fitStage(f: FamilyId, p: any, mastered: number): any {
+  const st = stageOf(mastered);
+  if (f === 'chords') {
+    const allowed = [2, 3, 4, 6, 8].filter((c) => c <= maxChords(st));
+    return { ...p, count: allowed.includes(p.count) ? p.count : allowed[allowed.length - 1 - (p.seed % 2 && allowed.length > 1 ? 1 : 0)], roots: Math.min(p.roots ?? 12, 3 + 2 * st) };
+  }
+  if (f === 'progression') {
+    const allowed = [2, 3, 4, 6, 8].filter((c) => c <= maxChords(st));
+    return { ...p, length: allowed.includes(p.length) ? p.length : allowed[allowed.length - 1 - (p.seed % 2 && allowed.length > 1 ? 1 : 0)] };
+  }
+  return p;
+}
+
 /** Does a sampled variant fit the learning stage? */
 export function gate(f: FamilyId, p: any, mastered: number): boolean {
   const st = stageOf(mastered);
@@ -149,9 +166,11 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
       if ((p.rhythm === 'triplet' && st < 1) || (p.rhythm === 'sixteenths' && st < 2)) return false;
       break;
     case 'chords':
+      if ((p.count ?? 8) > maxChords(st) || (p.roots ?? 12) > 3 + 2 * st) return false;
       if (p.tier > 1 + st || (p.inversion === 'led' && st < 1) || (['rootless', 'drop2'].includes(p.style) && st < 3)) return false;
       break;
     case 'progression':
+      if (p.length > maxChords(st)) return false;
       if (p.level > 1 + st || (['rootless', 'drop2'].includes(p.style) && st < 3)) return false;
       break;
     case 'rhythm':
@@ -171,7 +190,7 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
 export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, seed: number): Item {
   const fam = familyById(f);
   const m = masteredCount(lib, f);
-  const g = generate(fam, targetDifficulty(skill, f, rng), seed, keyWeightFn(skill, f), (p) => gate(f, p, m), MAX_TEMPO_PART);
+  const g = generate(fam, targetDifficulty(skill, f, rng), seed, keyWeightFn(skill, f), (p) => gate(f, p, m), MAX_TEMPO_PART, (p) => fitStage(f, p, m));
   const ex = g.exercise;
   const start = Math.max(fam.tempo.min, Math.round((ex.bpm * START_TEMPO) / 2) * 2);
   return {

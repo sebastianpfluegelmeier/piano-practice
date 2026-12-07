@@ -1,11 +1,18 @@
 import { pick, weighted } from '../rng';
-import { keyDifficulty, keyLabel, makeKey, MAJOR_KEYS, type Key, type Quality, chordSymbol, pitch } from '../theory';
+import { keyDifficulty, keyLabel, makeKey, type Key, type Quality, chordSymbol, pitch } from '../theory';
 import {
   generateProgression, romanOf, rootOf, symbolOf, voice, chordPcs,
   type Level, type VoicingStyle, type Voicing,
 } from '../harmony';
 import type { ChordLabel, ChordSlot } from '../types';
 import { type Family, Seq, sampleKey } from './common';
+
+/** Number of chords in a sequence, and what each length adds to the difficulty. */
+export const CHORD_COUNTS = [2, 3, 4, 6, 8] as const;
+type Count = (typeof CHORD_COUNTS)[number];
+const COUNT_D: Record<Count, number> = { 2: 0, 3: 0.15, 4: 0.3, 6: 0.5, 8: 0.7 };
+/** Chord roots in circle-of-fifths order: few accidentals first. */
+export const ROOT_PATH = ['C', 'G', 'F', 'D', 'Bb', 'A', 'Eb', 'E', 'Ab', 'B', 'Db', 'F#'];
 
 const STYLE_D: Record<VoicingStyle, number> = { triad: 0, seventh: 0.5, shell: 0.6, rootless: 1.2, drop2: 1.0 };
 const STYLE_NAME: Record<VoicingStyle, string> = {
@@ -29,7 +36,7 @@ interface ProgP {
   key: Key;
   level: Level;
   style: VoicingStyle;
-  length: 4 | 8;
+  length: Count;
   perBar: 1 | 2;
   comp: boolean;
   free: boolean;
@@ -50,7 +57,7 @@ export const progression: Family<ProgP> = {
       key: sampleKey(ctx, level >= 3 && rng() < 0.3 ? ['minor'] : ['major']),
       level,
       style,
-      length: level <= 2 ? 4 : pick(rng, [4, 8] as const),
+      length: pick(rng, level <= 2 ? ([2, 3, 4] as const) : CHORD_COUNTS),
       perBar,
       comp: level >= 4 && perBar === 1 && style !== 'drop2' && rng() < 0.4,
       free: level >= 2 && style !== 'triad' && rng() < 0.2,
@@ -58,7 +65,7 @@ export const progression: Family<ProgP> = {
     };
   },
   structural: (p) =>
-    0.6 + 0.7 * p.level + STYLE_D[p.style] + (p.comp ? 0.5 : 0) + (p.free ? 0.9 : 0) + keyDifficulty(p.key) * 0.5 + (p.length === 8 ? 0.2 : 0),
+    0.6 + 0.7 * p.level + STYLE_D[p.style] + (p.comp ? 0.5 : 0) + (p.free ? 0.9 : 0) + keyDifficulty(p.key) * 0.5 + COUNT_D[p.length] - 0.3,
   density: (p) => p.perBar / 4,
   tempo: { ref: 0.35, slope: 1.3, min: 50, max: 200 },
   build(p) {
@@ -121,6 +128,8 @@ const TIERS: Quality[][] = [
 
 interface ChordP {
   tier: 1 | 2 | 3 | 4 | 5;
+  count?: Count;
+  roots?: number; // how many roots from ROOT_PATH are in play
   style: VoicingStyle;
   inversion: 'root' | 'led';
   perBar: 1 | 2;
@@ -139,6 +148,8 @@ export const chords: Family<ChordP> = {
     const style: VoicingStyle = tier <= 2 ? 'triad' : pick(rng, tier === 3 ? ['seventh', 'shell', 'rootless'] as VoicingStyle[] : ['shell', 'rootless', 'drop2'] as VoicingStyle[]);
     return {
       tier,
+      count: pick(rng, CHORD_COUNTS),
+      roots: 3 + Math.floor(rng() * 10),
       style,
       inversion: style === 'triad' || style === 'seventh' ? pick(rng, ['root', 'led'] as const) : 'led',
       perBar: pick(rng, [1, 2] as const),
@@ -146,7 +157,9 @@ export const chords: Family<ChordP> = {
       seed: Math.floor(rng() * 1e9),
     };
   },
-  structural: (p) => 0.8 + 0.5 * p.tier + STYLE_D[p.style] + (p.inversion === 'led' ? 0.4 : 0) + (p.free ? 0.9 : 0),
+  structural: (p) =>
+    0.8 + 0.5 * p.tier + STYLE_D[p.style] + (p.inversion === 'led' ? 0.4 : 0) + (p.free ? 0.9 : 0) +
+    COUNT_D[p.count ?? 8] + ((p.roots ?? 12) - 3) * 0.06,
   density: (p) => p.perBar / 4,
   tempo: { ref: 0.35, slope: 1.3, min: 40, max: 180 },
   build(p) {
@@ -155,13 +168,14 @@ export const chords: Family<ChordP> = {
     const seq = new Seq();
     const labels: ChordLabel[] = [];
     const slots: ChordSlot[] = [];
-    const count = 8;
+    const count = p.count ?? 8;
+    const rootPool = ROOT_PATH.slice(0, Math.max(3, Math.min(12, p.roots ?? 12)));
     const dur = 4 / p.perBar;
     let prev: Voicing | null = null;
     let lastRoot = '';
     for (let i = 0; i < count; i++) {
-      let rootName = pick(rng, MAJOR_KEYS);
-      while (rootName === lastRoot) rootName = pick(rng, MAJOR_KEYS);
+      let rootName = pick(rng, rootPool);
+      while (rootName === lastRoot) rootName = pick(rng, rootPool);
       lastRoot = rootName;
       const root = pitch(rootName);
       const q = pick(rng, TIERS[p.tier - 1]);
@@ -179,11 +193,11 @@ export const chords: Family<ChordP> = {
     }
     return {
       title: 'Chord voicings',
-      subtitle: `${p.free ? 'your own voicings' : STYLE_NAME[p.style]}${p.inversion === 'root' ? ' · root position' : p.style === 'triad' || p.style === 'seventh' ? ' · closest inversion' : ''}`,
+      subtitle: `${count} chords · ${p.free ? 'your own voicings' : STYLE_NAME[p.style]}${p.inversion === 'root' ? ' · root position' : p.style === 'triad' || p.style === 'seventh' ? ' · closest inversion' : ''}`,
       instructions: p.free
         ? 'Voice each symbol yourself on the downbeat. 3rd and 7th (plus written tensions) are required.'
         : 'Read the voicing, place both hands, play exactly on the beat. Look ahead to the next chord while holding this one.',
-      params: { tier: p.tier, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed },
+      params: { tier: p.tier, count, roots: rootPool.length, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed },
       key: makeKey('C', 'major'),
       beatsPerBar: 4,
       totalBeats: Math.ceil((count * dur) / 4) * 4,
