@@ -128,3 +128,30 @@ describe('repetitions', () => {
     expect(out.scores.matched).toBe(ex.events.length);
   });
 });
+
+describe('mistakes weigh heavily', () => {
+  it('a messy run scores well below a clean but slightly loose one', () => {
+    const f = FAMILIES.find((x) => x.id === 'scale')!;
+    const { exercise: ex } = generate(f, 2, 11);
+    const loose = scoreRun(ex, perfect(ex, 90, makeRng(2)));
+    const rng = makeRng(3);
+    const base = perfect(ex, 20, rng);
+    // 10 % missed and 10 % wrong neighbour notes
+    const messy = base.filter((_, i) => i % 10 !== 0);
+    base.filter((_, i) => i % 10 === 5).forEach((p) => messy.push({ ...p, midi: p.midi + 1, on: p.on + 30, off: (p.off ?? p.on) + 30 }));
+    const m = scoreRun(ex, messy);
+    expect(loose.scores.notes).toBe(100);
+    expect(m.scores.notes).toBeLessThan(50);
+    expect(m.scores.overall).toBeLessThan(50);
+    expect(m.scores.overall).toBeLessThan(loose.scores.overall - 30);
+  });
+  it('a single slip in a longer run costs a few points', async () => {
+    const { withRepeats } = await import('../src/engine');
+    const f = FAMILIES.find((x) => x.id === 'scale')!;
+    const ex = withRepeats(generate(f, 2, 11).exercise, 4);
+    const one = scoreRun(ex, [...perfect(ex, 10, makeRng(4)), { midi: 30, vel: 60, on: 100, off: 200 }]);
+    expect(ex.events.length).toBeGreaterThan(50);
+    expect(one.scores.extra).toBe(1);
+    expect(one.scores.overall).toBeGreaterThan(85);
+  });
+});

@@ -45,6 +45,25 @@ function pearson(a: number[], b: number[]): number | null {
   return num / Math.sqrt(da * db);
 }
 
+/**
+ * Accuracy from mistakes: every missed, wrong or extra note counts. The error rate is weighted ×3,
+ * so 1 % mistakes → 97, 5 % → 85, 10 % → 70, a third or more → 0.
+ */
+export function accuracy(missed: number, extra: number, expected: number): number {
+  if (!expected) return 0;
+  return 100 * clamp(1 - (3 * (missed + extra)) / expected, 0, 1);
+}
+
+/**
+ * Overall score: how well you played (timing, dynamics, articulation) multiplied by accuracy.
+ * Mistakes scale everything down instead of being one item in an average.
+ */
+function combine(notes: number, quality: [number | null, number][]): number {
+  const avail = quality.filter(([v]) => v !== null) as [number, number][];
+  const q = avail.length ? avail.reduce((a, [v, w]) => a + v * w, 0) / avail.reduce((a, [, w]) => a + w, 0) : 100;
+  return (q * notes) / 100;
+}
+
 /** Score from velocity coefficient of variation: ≤0.08 → 100, ≥0.30 → 0. */
 const evenScore = (c: number) => 100 * clamp((0.3 - c) / 0.22, 0, 1);
 
@@ -101,7 +120,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   const extra = played.filter((p, pi) => !used.has(pi) && p.on > -0.5 * beatMs && p.on < endMs + 0.5 * beatMs).length;
   const matched = match.size;
   const expected = ex.events.length;
-  const notes = expected ? (100 * matched) / (expected + 0.5 * extra) : 0;
+  const notes = accuracy(expected - matched, extra, expected);
 
   // Timing.
   const errs = results.filter((r) => r.errMs !== null).map((r) => r.errMs!);
@@ -193,10 +212,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   }
   const articulation = artN >= 3 ? (100 * artOk) / artN : null;
 
-  const parts: [number | null, number][] = [[notes, 0.35], [timing, 0.35], [dynamics, 0.2], [articulation, 0.1]];
-  const avail = parts.filter(([v]) => v !== null) as [number, number][];
-  const wsum = avail.reduce((a, [, w]) => a + w, 0);
-  const overall = avail.reduce((a, [v, w]) => a + v * w, 0) / wsum;
+  const overall = combine(notes, [[timing, 0.55], [dynamics, 0.3], [articulation, 0.15]]);
 
   const points: TimingPoint[] = results
     .map((r) => ({ beat: ex.events[r.eventIndex].beat, hand: ex.events[r.eventIndex].hand, errMs: r.errMs, vel: r.vel, status: r.status }))
@@ -252,14 +268,13 @@ function scoreSlots(ex: Exercise, played: PlayedNote[], passThreshold: number): 
     results.push({ eventIndex: i, status, errMs: err, vel: v });
     points.push({ beat: s.beat, hand: 'R', errMs: err, vel: v, status });
   });
-  const notes = 100 * mean(slotScores);
+  // Each chord counts as one unit: a chord that is not fully right is a mistake.
+  const notes = 100 * clamp(1 - 3 * (1 - mean(slotScores)), 0, 1);
   const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
   const timing = meanAbs === null ? null : 100 * clamp((200 - meanAbs) / 170, 0, 1);
   const c = cv(vels);
   const dynamics = c === null ? null : evenScore(c);
-  const parts: [number | null, number][] = [[notes, 0.45], [timing, 0.35], [dynamics, 0.2]];
-  const avail = parts.filter(([v]) => v !== null) as [number, number][];
-  const overall = avail.reduce((a, [v, w]) => a + v * w, 0) / avail.reduce((a, [, w]) => a + w, 0);
+  const overall = combine(notes, [[timing, 0.6], [dynamics, 0.4]]);
   const matched = results.filter((r) => r.status !== 'missed').length;
   return {
     scores: {

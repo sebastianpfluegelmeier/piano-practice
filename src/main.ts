@@ -675,7 +675,13 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
   }
   if (s.syncMs !== null) notes.push(`<li>Hands together: <b>${s.syncMs} ms</b> apart on shared beats</li>`);
   if (s.velocityCv !== null) notes.push(`<li>Velocity spread: <b>${Math.round(s.velocityCv * 100)} %</b>${cur?.ex.dynamics === 'shape' ? ' within each dynamic level' : ''}</li>`);
-  notes.push(`<li>Notes: <b>${s.matched}</b> hit · <b>${s.missed}</b> missed · <b>${s.extra}</b> extra</li>`);
+  const units = s.matched + s.missed;
+  const perMistake = units ? Math.min(100, Math.round(300 / units)) : 0;
+  notes.unshift(
+    s.missed + s.extra === 0
+      ? `<li>No wrong, extra or missed notes (${s.matched} played).</li>`
+      : `<li>Mistakes: <b>${s.missed}</b> missed · <b>${s.extra}</b> wrong or extra, out of ${units}. Each one costs about ${perMistake} % of the score.</li>`,
+  );
   const delta = after - before;
   const passed = s.passed;
   const good = ['mastered', 'clean', 'faster', 'reviewed', 'stay'].includes(step.outcome);
@@ -692,7 +698,7 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
     </div>
     <div>
       <div class="subscores">
-        ${sub('Notes', s.notes)}${sub('Timing', s.timing)}${sub('Dynamics', s.dynamics)}${sub('Articulation', s.articulation)}
+        ${sub('Accuracy', s.notes)}${sub('Timing', s.timing)}${sub('Dynamics', s.dynamics)}${sub('Articulation', s.articulation)}
       </div>
       <ul class="result-notes">${notes.join('')}</ul>
     </div>

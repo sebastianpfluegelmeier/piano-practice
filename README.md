@@ -42,7 +42,7 @@ Every family has a rating. An exercise's difficulty = structural part (pattern, 
 - **Dynamics**: velocity consistency (coefficient of variation) by default; exercises with a target shape (accents, slurs, crescendo) are scored by correlation with that shape.
 - **Articulation**: legato overlap, staccato length, held notes staying down.
 
-Pass = overall ≥ 80 (configurable) and ≥ 90 % notes.
+Overall = (timing, dynamics, articulation) × accuracy. Accuracy counts every missed, wrong or extra note with the error rate weighted ×3 (1 % mistakes → 97, 5 % → 85, 10 % → 70), so mistakes scale the whole score down. Pass = overall ≥ 80 (configurable) and accuracy ≥ 90.
 
 ## Running on an iPad
 
