@@ -15,7 +15,56 @@ const QWERTY: Record<string, number> = {
   a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, z: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15, ';': 16, "'": 17,
 };
 
+/**
+ * Best estimate of when a MIDI message happened, in the performance.now() clock.
+ *
+ * The message's own timestamp is the most precise (taken when the OS received it), but some
+ * bridges (iPad Web MIDI apps) stamp in a different clock. We learn the offset between their
+ * clock and ours from the smallest (arrival − stamp) seen recently, which is the delivery with the
+ * least delay. If the stamps are missing or inconsistent, we fall back to the arrival time, which
+ * includes the browser's event-loop delay.
+ */
+export class MidiTiming {
+  private deltas: number[] = [];
+  /** Spread of arrival delays relative to the stamps (ms), for the diagnostics panel. */
+  readonly recent: number[] = [];
+  mode: 'stamps' | 'arrival' = 'arrival';
+  events = 0;
+
+  time(stamp: number | undefined, arrival: number): number {
+    this.events++;
+    if (!stamp || !isFinite(stamp)) {
+      this.mode = 'arrival';
+      return arrival;
+    }
+    const d = arrival - stamp;
+    this.deltas.push(d);
+    if (this.deltas.length > 200) this.deltas.shift();
+    const sorted = [...this.deltas].sort((a, b) => a - b);
+    const base = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.02))];
+    const extra = d - base; // how much later than the quickest delivery this one arrived
+    this.recent.push(extra);
+    if (this.recent.length > 200) this.recent.shift();
+    // Need a few samples, and stamps that behave like a clock (delays mostly under 100 ms).
+    const p90 = sorted[Math.floor(sorted.length * 0.9)] - base;
+    if (this.deltas.length >= 4 && p90 < 100 && extra > -5 && extra < 250) {
+      this.mode = 'stamps';
+      return stamp + base;
+    }
+    this.mode = 'arrival';
+    return arrival;
+  }
+
+  /** Percentile of the extra arrival delay (ms) that the stamps let us remove. */
+  spread(p: number): number | null {
+    if (this.recent.length < 8) return null;
+    const s = [...this.recent].sort((a, b) => a - b);
+    return Math.round(s[Math.min(s.length - 1, Math.floor(s.length * p))] * 10) / 10;
+  }
+}
+
 export class Midi {
+  timing = new MidiTiming();
   status: MidiStatus = 'pending';
   access: MIDIAccess | null = null;
   inputId = 'all';
@@ -90,10 +139,7 @@ export class Midi {
     const d = e.data;
     if (!d || d.length < 3) return;
     const cmd = d[0] & 0xf0;
-    // Some MIDI bridges (e.g. iPad Web MIDI apps) stamp events with a different clock.
-    // Use the event time only if it is close to now; otherwise use the arrival time.
-    const now = performance.now();
-    const t = e.timeStamp && Math.abs(e.timeStamp - now) < 1000 ? e.timeStamp : now;
+    const t = this.timing.time(e.timeStamp, performance.now());
     if (cmd === 0x90 && d[2] > 0) this.emit({ type: 'on', midi: d[1], vel: d[2], t });
     else if (cmd === 0x80 || (cmd === 0x90 && d[2] === 0)) this.emit({ type: 'off', midi: d[1], vel: 0, t });
   }

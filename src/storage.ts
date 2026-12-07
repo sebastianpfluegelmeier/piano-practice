@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   unlockAll: false,
   fingers: true,
   reps: 'auto',
-  minutesPerItem: 2,
+  minutesPerItem: 3,
 };
 
 const DB = 'piano-practice';
@@ -94,7 +94,12 @@ export async function allRuns(): Promise<RunRecord[]> {
 }
 
 export async function loadSettings(): Promise<Settings> {
-  const s = await getKV<Partial<Settings>>('settings', {});
+  const s = await getKV<Partial<Settings> & { v?: number }>('settings', {});
+  // v2: the default time per exercise went from 2 to 3 minutes.
+  if ((s.v ?? 1) < 2) {
+    if (s.minutesPerItem === 2) s.minutesPerItem = 3;
+    s.v = 2;
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 

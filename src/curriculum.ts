@@ -15,14 +15,20 @@ export const UNLOCK_EVERY = 3;
 export const BLOCK_SIZE = 3;
 export const CLEAN_SCORE = 90;
 export const CLEAN_NEEDED = 2;
+/** Most runs of one exercise in a visit: 10, or 15 when a run is very short. */
 export const MAX_ATTEMPTS = 10;
+export const MAX_ATTEMPTS_SHORT = 15;
+/** A run shorter than this counts as "very short" for the run limit. */
+export const SHORT_RUN_SECONDS = 12;
+/** A clean run at least this good below full tempo jumps straight to full tempo. */
+export const EXCELLENT_SCORE = 95;
 /** Runs scoring at least this much (and below clean) keep the current tempo. */
 export const STAY_SCORE = 70;
 /** Rough runs in a row before the tempo goes down. */
 export const ROUGH_TO_SLOW = 2;
 export const START_TEMPO = 0.9;
 /** Default time box for one exercise (all its runs together), in seconds. */
-export const ITEM_SECONDS = 120;
+export const ITEM_SECONDS = 180;
 /** Most difficulty tempo may contribute (≈ 1.4× the family's reference speed). */
 export const MAX_TEMPO_PART = 0.8;
 export const REVIEW_DAYS = [1, 3, 7, 14, 30];
@@ -251,9 +257,13 @@ export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold:
     item.lastChance = false;
     return step;
   }
-  // Time box: about two minutes per exercise, then it comes back tomorrow.
-  item.timeSpent = (item.timeSpent ?? 0) + (ex.totalBeats * 60) / ex.bpm;
-  if (item.timeSpent >= budget) {
+  // Limits per visit: the playing time (Settings, default 3 min) and the number of runs
+  // (10, or 15 for very short runs). Whichever comes first.
+  const runSecs = (ex.totalBeats * 60) / ex.bpm;
+  item.timeSpent = (item.timeSpent ?? 0) + runSecs;
+  const runCap = runSecs < SHORT_RUN_SECONDS ? MAX_ATTEMPTS_SHORT : MAX_ATTEMPTS;
+  const outOfRuns = item.attempts >= runCap;
+  if (item.timeSpent >= budget || outOfRuns) {
     if (item.streak >= 1 && !item.lastChance) {
       item.lastChance = true;
       return { ...step, message: `${step.message} Time is almost up: one last run to master it.` };
@@ -263,7 +273,8 @@ export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold:
     item.attempts = 0;
     item.timeSpent = 0;
     item.lastChance = false;
-    return { outcome: 'parked', done: true, ratingOutcome: item.streak >= 1 ? 0.5 : 0.3, message: `Time is up for this one today (${Math.round(budget / 60)} min). It comes back tomorrow at ${item.bpm} BPM.` };
+    const why = outOfRuns ? `That was run ${runCap} of this one` : `Time is up for this one (${Math.round(budget / 60)} min)`;
+    return { outcome: 'parked', done: true, ratingOutcome: item.streak >= 1 ? 0.5 : 0.3, message: `${why}. It comes back tomorrow at ${item.bpm} BPM.` };
   }
   return step;
 }
@@ -313,8 +324,14 @@ function applyRunInner(item: Item, ex: Exercise, sc: RunScores, passThreshold: n
     // Clean below full tempo: step up.
     item.streak = 0;
     item.rough = 0;
-    item.bpm = Math.min(item.targetBpm, Math.max(item.bpm + 2, Math.round((item.bpm * 1.06) / 2) * 2));
-    step = { outcome: 'faster', done: false, ratingOutcome: null, message: `Clean. Tempo up to ${item.bpm}${item.bpm >= item.targetBpm ? ' (full tempo)' : ` of ${item.targetBpm}`}.` };
+    // Excellent runs skip the ramp: three very good runs in a row master an exercise.
+    item.bpm = sc.overall >= EXCELLENT_SCORE ? item.targetBpm : Math.min(item.targetBpm, Math.max(item.bpm + 2, Math.round((item.bpm * 1.06) / 2) * 2));
+    step = {
+      outcome: 'faster',
+      done: false,
+      ratingOutcome: null,
+      message: item.bpm >= item.targetBpm ? `Clean. Straight to full tempo: ${item.bpm} BPM.` : `Clean. Tempo up to ${item.bpm} of ${item.targetBpm}.`,
+    };
   } else if (sc.overall >= stayScore && sc.notes >= 80) {
     // Tolerance band: solid but not clean. Keep the tempo.
     item.streak = 0;
@@ -336,12 +353,7 @@ function applyRunInner(item: Item, ex: Exercise, sc: RunScores, passThreshold: n
       step = { outcome: 'hold', done: false, ratingOutcome: null, message: `That one was rough. One more at ${item.bpm} BPM before slowing down.` };
     }
   }
-  if (item.attempts >= MAX_ATTEMPTS) {
-    item.parked = true;
-    item.dueAt = now + DAY;
-    item.attempts = 0;
-    return { outcome: 'parked', done: true, ratingOutcome: 0.2, message: 'That one is tough today. It comes back tomorrow; moving on.' };
-  }
+  void now;
   return step;
 }
 

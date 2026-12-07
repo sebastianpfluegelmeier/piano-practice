@@ -59,9 +59,14 @@ describe('curriculum', () => {
     expect(s1.outcome).toBe('slower');
     expect(item.bpm).toBeLessThan(bpm0);
     let last = s1;
-    for (let i = 2; i < MAX_ATTEMPTS; i++) last = applyRun(item, exerciseOf(item), sc(50, 70), 80);
+    let runs = 2;
+    while (!last.done && runs < 20) {
+      last = applyRun(item, exerciseOf(item), sc(50, 70), 80, 1e9);
+      runs++;
+    }
     expect(last.outcome).toBe('parked');
-    expect(last.done).toBe(true);
+    expect(runs).toBeGreaterThanOrEqual(MAX_ATTEMPTS);
+    expect(runs).toBeLessThanOrEqual(15);
   });
 
   it('reviews mastered items with growing intervals and lapses back to learning', () => {
@@ -196,5 +201,36 @@ describe('time box', () => {
     const sc4 = generate(familyById('scale'), 2, 5).exercise;
     const n = autoReps(sc4, familyById('scale').maxReps);
     expect(n * (sc4.totalBeats * 60) / sc4.bpm).toBeLessThanOrEqual(Math.max(30, (sc4.totalBeats * 60) / sc4.bpm));
+  });
+});
+
+describe('run limits and early mastery', () => {
+  it('three excellent runs master an exercise', async () => {
+    const { newItem, exerciseOf, emptyLibrary, applyRun } = await import('../src/curriculum');
+    const { emptySkill } = await import('../src/skill');
+    const it = newItem(emptyLibrary(), emptySkill(), 'scale', makeRng(8), 88);
+    expect(it.bpm).toBeLessThan(it.targetBpm);
+    expect(applyRun(it, exerciseOf(it), sc(97), 80).outcome).toBe('faster');
+    expect(it.bpm).toBe(it.targetBpm);
+    expect(applyRun(it, exerciseOf(it), sc(96), 80).outcome).toBe('clean');
+    expect(applyRun(it, exerciseOf(it), sc(96), 80).outcome).toBe('mastered');
+  });
+  it('caps long runs at 10 and very short runs at 15', async () => {
+    const { newItem, exerciseOf, emptyLibrary, applyRun } = await import('../src/curriculum');
+    const { emptySkill } = await import('../src/skill');
+    const count = (secs: number) => {
+      const it = newItem(emptyLibrary(), emptySkill(), 'scale', makeRng(9), 99);
+      const ex = exerciseOf(it);
+      const fake = { ...ex, totalBeats: (secs * ex.bpm) / 60 };
+      let n = 0;
+      let st;
+      do {
+        st = applyRun(it, fake, sc(80), 80, 1e9);
+        n++;
+      } while (!st.done && n < 30);
+      return n;
+    };
+    expect(count(20)).toBe(10);
+    expect(count(6)).toBe(15);
   });
 });

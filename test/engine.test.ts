@@ -238,3 +238,27 @@ describe('musical framework', () => {
     }
   });
 });
+
+describe('MIDI timing', () => {
+  it('uses device timestamps in another clock, removing delivery jitter', async () => {
+    const { MidiTiming } = await import('../src/midi');
+    const tm = new MidiTiming();
+    const rng = makeRng(1);
+    let worst = 0;
+    for (let i = 0; i < 60; i++) {
+      const trueT = 1000 + i * 100;
+      const stamp = trueT + 5e8; // bridge clock with a big offset
+      const arrival = trueT + 3 + rng() * 25; // 3–28 ms delivery delay
+      const t = tm.time(stamp, arrival);
+      if (i > 10) worst = Math.max(worst, Math.abs(t - (trueT + 3)));
+    }
+    expect(tm.mode).toBe('stamps');
+    expect(worst).toBeLessThan(3);
+  });
+  it('falls back to arrival time without timestamps', async () => {
+    const { MidiTiming } = await import('../src/midi');
+    const tm = new MidiTiming();
+    expect(tm.time(0, 1234)).toBe(1234);
+    expect(tm.mode).toBe('arrival');
+  });
+});

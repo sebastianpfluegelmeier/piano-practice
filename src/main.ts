@@ -11,6 +11,7 @@ import { noteRun, applyOutcome, ratingOf, type SkillState } from './skill';
 import {
   type Library, type Item, type Step, available, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
   planBlock, unlockedFamilies, nextUnlock, masteredCount, stageOf, CLEAN_NEEDED, REVIEW_DAYS,
+  MAX_ATTEMPTS, MAX_ATTEMPTS_SHORT, SHORT_RUN_SECONDS,
 } from './curriculum';
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
@@ -311,7 +312,10 @@ function updateLevelPanel() {
     const tempo = item.reviewing ? `full tempo ${item.targetBpm}` : item.bpm >= item.targetBpm ? `full tempo ${item.targetBpm}` : `tempo ${item.bpm} → ${item.targetBpm}`;
     const left = Math.max(0, settings.minutesPerItem * 60 - (item.timeSpent ?? 0));
     const timeLeft = item.reviewing ? '' : ` · ${Math.floor(left / 60)}:${String(Math.round(left % 60)).padStart(2, '0')} left`;
-    $('#item-label').textContent = `${kind} · ${tempo}${timeLeft} · clean`;
+    const runSecs = (cur.ex.totalBeats * 60) / cur.ex.bpm;
+    const cap = runSecs < SHORT_RUN_SECONDS ? MAX_ATTEMPTS_SHORT : MAX_ATTEMPTS;
+    const runs = item.reviewing ? '' : ` · run ${Math.min(cap, item.attempts + 1)}/${cap}`;
+    $('#item-label').textContent = `${kind} · ${tempo}${timeLeft}${runs} · clean`;
     const need = item.reviewing ? 1 : CLEAN_NEEDED;
     const have = item.reviewing ? 0 : item.streak;
     $('#clean-dots').innerHTML = Array.from({ length: need }, (_, i) => `<i class="${i < have ? 'done' : ''}"></i>`).join('');
@@ -391,7 +395,33 @@ function clearMarks() {
   for (const el of cur.rendered.els.values()) el.classList.remove('is-current', 'is-done', 'r-ok', 'r-off', 'r-missed');
 }
 
+// ---------------------------------------------------------------- timing diagnostics
+
+/** How late the browser runs our code during a run (event-loop delay), in ms. */
+const loopLag: number[] = [];
+let lagTimer = 0;
+function startLagMonitor() {
+  clearInterval(lagTimer);
+  loopLag.length = 0;
+  let expect = now() + 10;
+  lagTimer = window.setInterval(() => {
+    const t = now();
+    loopLag.push(Math.max(0, t - expect));
+    if (loopLag.length > 2000) loopLag.shift();
+    expect = t + 10;
+  }, 10);
+}
+function stopLagMonitor() {
+  clearInterval(lagTimer);
+}
+function pct(xs: number[], p: number): number | null {
+  if (xs.length < 8) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return Math.round(s[Math.min(s.length - 1, Math.floor(s.length * p))]);
+}
+
 function stopAll(msg?: string) {
+  stopLagMonitor();
   cancelAnimationFrame(raf);
   audio.stopAll();
   midi.allNotesOff();
@@ -564,6 +594,7 @@ async function startRun(countInBars = 1) {
   const t0 = ctx.currentTime + 0.35 + countIn * beatSec;
   audio.clicks(t0, beatSec, -countIn, ex.totalBeats, ex.beatsPerBar);
   t0Perf = audio.perfAt(t0);
+  startLagMonitor();
   played = [];
   mode = 'countin';
   syncButtons();
@@ -598,6 +629,7 @@ async function startRun(countInBars = 1) {
 }
 
 async function finishRun() {
+  stopLagMonitor();
   if (!cur) return;
   cancelAnimationFrame(raf);
   $('#cursor').hidden = true;
@@ -968,6 +1000,7 @@ function renderSettings() {
         </label>
         <label class="field"><span>Time per exercise</span>
           <select id="s-mins">${[1, 2, 3, 5].map((m) => opt(String(m), `${m} min, then it comes back tomorrow`, String(settings.minutesPerItem))).join('')}</select>
+          <small>Also at most 10 runs (15 when a run is shorter than 12 s). Three excellent runs in a row master an exercise early.</small>
         </label>
         <label class="field"><span>Pass mark</span>
           <select id="s-pass">${[70, 75, 80, 85, 90].map((v) => opt(String(v), `${v} overall (and 90 % notes)`, String(settings.passThreshold))).join('')}</select>
@@ -980,6 +1013,12 @@ function renderSettings() {
           <select id="s-theme">${opt('system', 'System', settings.theme)}${opt('light', 'Light', settings.theme)}${opt('dark', 'Dark', settings.theme)}</select>
         </label>
       </div>
+    </section>
+    <section class="panel">
+      <h2>Timing check</h2>
+      <p class="lead">How precisely this device measures your playing. Play a few notes (or a run), then refresh.</p>
+      <div id="timing-diag"></div>
+      <button class="quiet-button" id="s-diag" type="button">Refresh</button>
     </section>
     <section class="panel">
       <h2>Data</h2>
@@ -1053,6 +1092,8 @@ function renderSettings() {
     void saveSettings();
   };
   $('#s-calib').onclick = calibrate;
+  $('#s-diag').onclick = renderTimingDiag;
+  renderTimingDiag();
   $('#s-reset').onclick = () => {
     $('#reset-confirm').innerHTML = ' <button class="quiet-button" id="s-reset-yes" type="button" style="color:var(--danger)">Yes, delete everything</button>';
     $('#s-reset-yes').onclick = async () => {
@@ -1062,6 +1103,40 @@ function renderSettings() {
       loadCurrent();
     };
   };
+}
+
+function renderTimingDiag() {
+  const el = document.getElementById('timing-diag');
+  if (!el) return;
+  const tm = midi.timing;
+  const s50 = tm.spread(0.5);
+  const s95 = tm.spread(0.95);
+  const lag95 = pct(loopLag, 0.95);
+  const lagMax = loopLag.length ? Math.round(Math.max(...loopLag)) : null;
+  const rows: [string, string][] = [
+    ['Notes measured', String(tm.events)],
+    [
+      'Clock used for notes',
+      tm.events === 0
+        ? '–'
+        : tm.mode === 'stamps'
+          ? 'MIDI timestamps (taken when the device received the note)'
+          : 'Arrival time in the browser (no usable timestamps)',
+    ],
+    ['Delivery delay variation (median / 95 %)', s50 === null ? '–' : `${s50} / ${s95} ms${tm.mode === 'stamps' ? ' (corrected by the timestamps)' : ''}`],
+    ['Browser delay during the last run (95 % / max)', lag95 === null ? '–' : `${lag95} / ${lagMax} ms`],
+    ['Latency compensation', `${settings.latencyMs} ms${settings.latencyMs === 0 ? ' (not calibrated yet)' : ''}`],
+  ];
+  const err = tm.mode === 'stamps' ? 2 : Math.max(s95 ?? 0, lag95 ?? 0);
+  const verdict =
+    tm.events < 8
+      ? 'Play some notes to measure.'
+      : `${
+          err <= 10
+            ? `In the app, notes are timed to within about ±${Math.max(2, err)} ms.`
+            : `In the app, note times can be off by up to about ${err} ms.`
+        } Before that, the cable adds about 1 ms over USB; Bluetooth MIDI can add up to about 15 ms of jitter on iPad. Timing windows are ±30–80 ms and normal human variation is 10–30 ms, so with USB the timing score reflects your playing; over Bluetooth, differences of a few points can be noise.`;
+  el.innerHTML = `<div class="scroll"><table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${esc(v)}</td></tr>`).join('')}</tbody></table></div><p class="feedback">${esc(verdict)}</p>`;
 }
 
 function calibrate() {
