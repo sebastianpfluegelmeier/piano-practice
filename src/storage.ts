@@ -1,6 +1,7 @@
 // IndexedDB persistence (runs + key/value state) with an in-memory fallback.
 import type { FamilyId, RunRecord } from './types';
 import { emptySkill, type SkillState } from './skill';
+import { emptyLibrary, type Library } from './curriculum';
 
 export interface Settings {
   theme: 'system' | 'light' | 'dark';
@@ -11,6 +12,7 @@ export interface Settings {
   inputId: string;
   outputId: string;
   passThreshold: number;
+  unlockAll: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inputId: 'all',
   outputId: 'synth',
   passThreshold: 80,
+  unlockAll: false,
 };
 
 const DB = 'piano-practice';
@@ -93,17 +96,24 @@ export async function loadSkill(): Promise<SkillState> {
   return { ...emptySkill(), ...(await getKV<Partial<SkillState>>('skill', {})) };
 }
 
+export async function loadLibrary(): Promise<Library> {
+  const l = await getKV<Partial<Library>>('library', {});
+  const e = emptyLibrary();
+  return { items: l.items ?? e.items, session: { ...e.session, ...(l.session ?? {}) } };
+}
+
 export interface ExportFile {
   app: 'piano-practice';
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   settings: Settings;
   skill: SkillState;
+  library?: Library;
   runs: RunRecord[];
 }
 
-export async function exportAll(settings: Settings, skill: SkillState): Promise<ExportFile> {
-  return { app: 'piano-practice', version: 1, exportedAt: new Date().toISOString(), settings, skill, runs: await allRuns() };
+export async function exportAll(settings: Settings, skill: SkillState, library: Library): Promise<ExportFile> {
+  return { app: 'piano-practice', version: 2, exportedAt: new Date().toISOString(), settings, skill, library, runs: await allRuns() };
 }
 
 export async function importAll(data: ExportFile) {
@@ -111,6 +121,7 @@ export async function importAll(data: ExportFile) {
   await clearAll();
   await setKV('settings', data.settings);
   await setKV('skill', data.skill);
+  if (data.library) await setKV('library', data.library);
   for (const r of data.runs) await addRun(r);
 }
 

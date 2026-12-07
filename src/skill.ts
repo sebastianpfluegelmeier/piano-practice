@@ -44,10 +44,17 @@ export function updatedRating(rating: number, difficulty: number, sc: RunScores)
   return Math.max(0.5, Math.round(next * 100) / 100);
 }
 
-export function recordRun(s: SkillState, f: FamilyId, keyId: string, difficulty: number, sc: RunScores, now = Date.now()): { before: number; after: number } {
+/** Move the level from a finished item (0..1 outcome) at the item's difficulty. */
+export function applyOutcome(s: SkillState, f: FamilyId, difficulty: number, outcome: number, k = 0.6): { before: number; after: number } {
   const before = ratingOf(s, f);
-  const after = updatedRating(before, difficulty, sc);
+  const next = before + k * (outcome - expected(before, difficulty));
+  const after = Math.max(0.5, Math.round(next * 100) / 100);
   s.ratings[f] = after;
+  return { before, after };
+}
+
+/** Bookkeeping for every run (activity, per-key scores). Levels change via applyOutcome. */
+export function noteRun(s: SkillState, f: FamilyId, keyId: string, sc: RunScores, now = Date.now()) {
   s.lastPlayed[f] = now;
   s.runs[f] = (s.runs[f] ?? 0) + 1;
   s.lastFamily = f;
@@ -55,6 +62,14 @@ export function recordRun(s: SkillState, f: FamilyId, keyId: string, difficulty:
   const k = (ks[keyId] ??= { n: 0, avg: 0 });
   k.avg = k.n === 0 ? sc.overall : 0.7 * k.avg + 0.3 * sc.overall;
   k.n++;
+}
+
+/** Legacy per-run update (kept for tests and comparisons). */
+export function recordRun(s: SkillState, f: FamilyId, keyId: string, difficulty: number, sc: RunScores, now = Date.now()): { before: number; after: number } {
+  const before = ratingOf(s, f);
+  const after = updatedRating(before, difficulty, sc);
+  noteRun(s, f, keyId, sc, now);
+  s.ratings[f] = after;
   return { before, after };
 }
 

@@ -3,10 +3,14 @@ import { Midi, type NoteMsg } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
 import { renderScore, loadNotationFonts, type Rendered } from './notation';
-import { FAMILIES, familyById, generate, retempo } from './engine';
+import { FAMILIES, familyById } from './engine';
 import type { Family } from './families/common';
 import { scoreRun, type ScoreOutput } from './scoring';
-import { pickFamily, targetDifficulty, keyWeightFn, recordRun, ratingOf, type SkillState } from './skill';
+import { noteRun, applyOutcome, ratingOf, type SkillState } from './skill';
+import {
+  type Library, type Item, type Step, available, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
+  planBlock, unlockedFamilies, nextUnlock, masteredCount, stageOf, CLEAN_NEEDED, REVIEW_DAYS,
+} from './curriculum';
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
@@ -23,6 +27,8 @@ const now = () => performance.now();
 
 let settings: store.Settings = store.DEFAULT_SETTINGS;
 let skill: SkillState;
+let lib: Library;
+let item: Item | null = null;
 let runs: RunRecord[] = [];
 const midi = new Midi();
 const audio = new Audio();
@@ -52,7 +58,12 @@ function showView(v: string) {
   for (const s of document.querySelectorAll<HTMLElement>('.view')) s.hidden = s.id !== `view-${v}`;
   if (v === 'progress') renderProgress();
   if (v === 'settings') renderSettings();
-  if (v === 'practice' && cur && mode !== 'run' && mode !== 'countin') drawScore();
+  if (v === 'practice' && mode !== 'run' && mode !== 'countin') {
+    // Settings may have changed which families are available.
+    const b = lib.session.block;
+    if (b && !fams().includes(b.family)) loadCurrent();
+    else if (cur) drawScore();
+  }
 }
 
 function setTheme(t: store.Settings['theme']) {
@@ -95,6 +106,10 @@ function practiceSkeleton() {
       <div class="run-meta"><span><strong id="fam-name"></strong><span id="fam-sep"> · </span><span id="fam-cat"></span></span><span id="lvl-label"></span></div>
       <div class="progress-track" title="Your level (bar) and this exercise (mark)"><div class="progress-fill" id="lvl-bar"></div><div class="progress-mark" id="diff-mark"></div></div>
       <div class="run-submeta"><span id="diff-label"></span><span id="runs-label"></span></div>
+      <div class="block-row">
+        <span class="block-info"><span class="pips" id="block-dots"></span><span id="block-label"></span></span>
+        <span class="block-info"><span id="item-label"></span><span class="pips" id="clean-dots"></span></span>
+      </div>
     </section>
     <article class="exercise-card">
       <div class="ex-head">
@@ -123,7 +138,7 @@ function practiceSkeleton() {
       <button class="quiet-button" id="btn-try" type="button">Try it</button>
       <button class="primary-button" id="btn-start" type="button">Start with metronome</button>
       <span class="spacer"></span>
-      <button class="quiet-button" id="btn-next" type="button">Next exercise</button>
+      <button class="quiet-button" id="btn-next" type="button">Skip</button>
     </div>
     <p class="feedback" id="feedback" aria-live="polite"></p>
     <div class="keyboard" id="keyboard" aria-label="Keyboard"></div>`;
@@ -134,7 +149,11 @@ function practiceSkeleton() {
   $('#btn-start').onclick = () => (mode === 'run' || mode === 'countin' ? stopAll('Run stopped, nothing recorded.') : startRun());
   $('#btn-next').onclick = () => {
     stopAll();
-    newExercise();
+    if (item) skipItem(item);
+    lastResult = null;
+    advance(lib, skill, fams(), rng);
+    void saveLib();
+    loadCurrent('Skipped. It comes back tomorrow.');
   };
   $('#tempo-down').onclick = () => changeTempo(-1);
   $('#tempo-up').onclick = () => changeTempo(1);
@@ -146,20 +165,41 @@ function feedback(text: string, kind: '' | 'success' | 'error' = '') {
   f.className = `feedback ${kind}`;
 }
 
-function newExercise(familyId?: FamilyId) {
-  const fid = familyId ?? pickFamily(skill, settings.enabled, rng);
-  const f = familyById(fid);
-  const seed = randomSeed();
-  const g = generate(f, targetDifficulty(skill, fid, rng), seed, keyWeightFn(skill, fid));
-  cur = { family: f, params: g.params, ex: g.exercise, rendered: null };
+const fams = () => available(lib, settings.enabled, settings.unlockAll);
+
+async function saveLib() {
+  await store.setKV('library', lib);
+}
+
+/** Show the item of the current block slot (creating blocks/items as needed). */
+function loadCurrent(msg?: string) {
+  ensureBlock(lib, skill, fams(), rng);
+  item = currentItem(lib, skill, rng, randomSeed());
+  if (!item) return;
+  cur = { family: familyById(item.family), params: item.params, ex: exerciseOf(item), rendered: null };
+  lastResult = null;
   showExercise();
+  if (msg) feedback(msg);
+  void saveLib();
+}
+
+/** Start a fresh block in one family (from Progress, or the test hook). */
+function practiseFamily(f: FamilyId) {
+  stopAll();
+  if (item && item.status === 'learning' && item.attempts > 0) skipItem(item);
+  lib.session.block = planBlock(lib, skill, [f], rng);
+  loadCurrent();
 }
 
 function changeTempo(dir: number) {
-  if (!cur || mode === 'run' || mode === 'countin') return;
+  if (!cur || !item || mode === 'run' || mode === 'countin') return;
   const step = cur.ex.bpm < 80 ? 4 : 8;
-  cur.ex = retempo(cur.family, cur.params, cur.ex.bpm + dir * step, cur.ex.seed);
+  const f = cur.family;
+  item.bpm = Math.min(f.tempo.max, Math.max(f.tempo.min, item.bpm + dir * step));
+  cur.ex = exerciseOf(item);
+  lastResult = null;
   showExercise();
+  void saveLib();
 }
 
 function updateLevelPanel() {
@@ -170,10 +210,21 @@ function updateLevelPanel() {
   $('#fam-sep').hidden = cur.family.category === cur.family.name;
   $('#lvl-label').textContent = `Level ${fmtLevel(r)}`;
   $('#lvl-bar').style.width = `${Math.min(100, (r / 10) * 100)}%`;
-  $('#diff-mark').style.left = `${Math.min(99, Math.max(0, (cur.ex.difficulty / 10) * 100))}%`;
-  const d = cur.ex.difficulty - r;
-  $('#diff-label').textContent = `This exercise ${fmtLevel(cur.ex.difficulty)} · ${d > 0.6 ? 'a stretch' : d > 0.1 ? 'slightly above you' : d > -0.4 ? 'at your level' : 'comfortable'}`;
-  $('#runs-label').textContent = `${skill.runs[cur.family.id] ?? 0} runs`;
+  $('#diff-mark').style.left = `${Math.min(99, Math.max(0, ((item?.difficulty ?? cur.ex.difficulty) / 10) * 100))}%`;
+  const d = (item?.difficulty ?? cur.ex.difficulty) - r;
+  $('#diff-label').textContent = `This exercise ${fmtLevel(item?.difficulty ?? cur.ex.difficulty)} at full tempo · ${d > 0.6 ? 'a stretch' : d > 0.1 ? 'slightly above you' : d > -0.4 ? 'at your level' : 'comfortable'}`;
+  $('#runs-label').textContent = `${masteredCount(lib, cur.family.id)} mastered · ${skill.runs[cur.family.id] ?? 0} runs`;
+  const b = lib.session.block;
+  if (b && item) {
+    $('#block-dots').innerHTML = b.slots.map((_, i) => `<i class="${i < b.index ? 'done' : i === b.index ? 'cur' : ''}"></i>`).join('');
+    $('#block-label').textContent = `Exercise ${b.index + 1} of ${b.slots.length} in this block`;
+    const kind = item.reviewing ? 'Review' : item.lapses && item.status === 'learning' ? 'Relearning' : 'New';
+    const tempo = item.reviewing ? `full tempo ${item.targetBpm}` : item.bpm >= item.targetBpm ? `full tempo ${item.targetBpm}` : `tempo ${item.bpm} → ${item.targetBpm}`;
+    $('#item-label').textContent = `${kind} · ${tempo} · clean`;
+    const need = item.reviewing ? 1 : CLEAN_NEEDED;
+    const have = item.reviewing ? 0 : item.streak;
+    $('#clean-dots').innerHTML = Array.from({ length: need }, (_, i) => `<i class="${i < have ? 'done' : ''}"></i>`).join('');
+  }
 }
 
 function showExercise() {
@@ -199,7 +250,13 @@ function showExercise() {
   const ms = ex.slots ? [48, 84] : ex.events.map((e) => e.midi);
   kb.setRange(Math.min(...ms), Math.max(...ms));
   kb.setHints([]);
-  feedback(ex.slots ? 'Free voicing: you choose the notes.' : 'Listen or try it at your own pace first, then start with the metronome.');
+  feedback(
+    item?.reviewing
+      ? 'Review: one clean run at full tempo keeps it fresh.'
+      : ex.slots
+        ? 'Free voicing: you choose the notes.'
+        : 'Listen or try it at your own pace first, then start with the metronome.',
+  );
   drawScore();
 }
 
@@ -224,7 +281,8 @@ function syncButtons() {
   listen.textContent = mode === 'listen' ? 'Stop' : 'Listen';
   tryB.textContent = mode === 'try' ? 'Stop trying' : 'Try it';
   tryB.classList.toggle('is-on', mode === 'try');
-  start.textContent = mode === 'run' || mode === 'countin' ? 'Stop' : mode === 'result' ? 'Run again' : 'Start with metronome';
+  start.textContent = mode === 'run' || mode === 'countin' ? 'Stop' : 'Start with metronome';
+  (start as HTMLButtonElement).disabled = mode === 'result';
   const busy = mode === 'run' || mode === 'countin';
   (listen as HTMLButtonElement).disabled = busy;
   (tryB as HTMLButtonElement).disabled = busy;
@@ -450,7 +508,20 @@ async function finishRun() {
   }
   const out = scoreRun(ex, played, settings.passThreshold);
   lastResult = out;
-  const { before, after } = recordRun(skill, family.id, keyId(ex.key), ex.difficulty, out.scores);
+  noteRun(skill, family.id, keyId(ex.key), out.scores);
+  const it = item!;
+  const wasReview = !!it.reviewing;
+  const unlockedBefore = unlockedFamilies(lib, settings.unlockAll).length;
+  const step = applyRun(it, ex, out.scores, settings.passThreshold);
+  let before = ratingOf(skill, family.id);
+  let after = before;
+  if (step.ratingOutcome !== null) {
+    ({ before, after } = applyOutcome(skill, family.id, it.difficulty, step.ratingOutcome, wasReview ? 0.3 : 0.6));
+  }
+  const unlockedNow = unlockedFamilies(lib, settings.unlockAll);
+  if (unlockedNow.length > unlockedBefore) {
+    step.message += ` New exercise type unlocked: ${familyById(unlockedNow[unlockedNow.length - 1]).name}.`;
+  }
   const rec: RunRecord = {
     id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
     ts: Date.now(),
@@ -465,14 +536,18 @@ async function finishRun() {
     ratingBefore: before,
     ratingAfter: after,
     scores: out.scores,
+    itemId: it.id,
+    outcome: step.outcome,
+    review: wasReview,
   };
   runs.push(rec);
   mode = 'result';
   syncButtons();
-  showResults(out, before, after);
+  showResults(out, before, after, step);
   updateLevelPanel();
   await store.addRun(rec);
   await store.setKV('skill', skill);
+  await saveLib();
 }
 
 function paintResults(out: ScoreOutput) {
@@ -481,7 +556,7 @@ function paintResults(out: ScoreOutput) {
   for (const r of out.results) cur.rendered.els.get(r.eventIndex)?.classList.add(`r-${r.status}`);
 }
 
-function showResults(out: ScoreOutput, before: number, after: number) {
+function showResults(out: ScoreOutput, before: number, after: number, step: Step) {
   paintResults(out);
   const s = out.scores;
   const sub = (label: string, v: number | null) =>
@@ -497,13 +572,17 @@ function showResults(out: ScoreOutput, before: number, after: number) {
   notes.push(`<li>Notes: <b>${s.matched}</b> hit · <b>${s.missed}</b> missed · <b>${s.extra}</b> extra</li>`);
   const delta = after - before;
   const passed = s.passed;
+  const good = ['mastered', 'clean', 'faster', 'reviewed'].includes(step.outcome);
+  const verdict: Record<Step['outcome'], string> = {
+    mastered: 'Mastered', clean: `Clean ${item?.streak ?? 1}/${CLEAN_NEEDED}`, faster: 'Tempo up', stay: 'Passed', slower: 'Slower', parked: 'Tomorrow', reviewed: 'Review passed', lapsed: 'Relearn',
+  };
   const el = $('#results');
   el.hidden = false;
   el.innerHTML = `
     <div class="result-big">
       <div class="num">${s.overall}</div>
-      <div class="verdict ${passed ? 'pass' : 'fail'}">${passed ? 'Passed' : 'Not yet'}</div>
-      <div class="delta">Level ${fmtLevel(before)} → <b>${fmtLevel(after)}</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})</div>
+      <div class="verdict ${good || passed ? 'pass' : 'fail'}">${verdict[step.outcome]}</div>
+      <div class="delta">${step.ratingOutcome === null ? `Level ${fmtLevel(after)}` : `Level ${fmtLevel(before)} → <b>${fmtLevel(after)}</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})`}</div>
     </div>
     <div>
       <div class="subscores">
@@ -517,23 +596,20 @@ function showResults(out: ScoreOutput, before: number, after: number) {
       <div class="legend"><span><i style="background:var(--accent)"></i>Right hand</span><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--danger)"></i>Missed</span><span><i style="background:var(--muted);border-radius:1px;height:2px"></i>Velocity</span></div>
     </div>
     <div class="controls" style="grid-column:1/-1;margin-top:0">
-      <button class="quiet-button" id="r-retry" type="button">Retry</button>
-      ${passed ? '' : '<button class="quiet-button" id="r-slower" type="button">Retry slower</button>'}
+      <span class="step-msg">${esc(step.message)}</span>
       <span class="spacer"></span>
-      <button class="primary-button" id="r-next" type="button">Next exercise</button>
+      <button class="primary-button" id="r-next" type="button">${step.done ? 'Next exercise' : 'Continue'}</button>
     </div>`;
-  $('#r-retry').onclick = () => startRun();
-  const slower = document.getElementById('r-slower');
-  if (slower) slower.onclick = () => {
-    changeTempo(-1);
-    feedback('Slower. Try it once more.');
+  $('#r-next').onclick = () => {
+    if (step.done) advance(lib, skill, fams(), rng);
+    loadCurrent();
+    if (!step.done) feedback(step.message, good ? 'success' : '');
   };
-  $('#r-next').onclick = () => newExercise();
   const fig = $('#chart-fig');
   const draw = () => drawChart(fig.querySelector('svg')!, out, fig.clientWidth, fig.clientHeight);
   const ro = new ResizeObserver(draw);
   ro.observe(fig);
-  feedback(passed ? (delta > 0 ? 'Passed. The next ones will be a little harder.' : 'Passed.') : 'Not passed yet. Retry, or go slower until it is clean.', passed ? 'success' : 'error');
+  feedback(step.message, good ? 'success' : step.outcome === 'slower' || step.outcome === 'lapsed' ? 'error' : '');
 }
 
 function drawChart(svg: SVGSVGElement, out: ScoreOutput, W: number, H: number) {
@@ -597,6 +673,16 @@ function renderProgress() {
   const fams = FAMILIES;
   selectedFamily ??= cur?.family.id ?? fams[0].id;
   const recent = [...runs].reverse().slice(0, 40);
+  const unlocked = unlockedFamilies(lib, settings.unlockAll);
+  const nu = settings.unlockAll ? null : nextUnlock(lib);
+  const t = Date.now();
+  const mastered = lib.items.filter((i) => i.status === 'mastered').sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0));
+  const learning = lib.items.filter((i) => i.status === 'learning' && (i.attempts > 0 || i.parked));
+  const dueNow = mastered.filter((i) => (i.dueAt ?? 0) <= t).length;
+  const when = (ms: number) => {
+    const d = Math.round((ms - t) / 86_400_000);
+    return d <= 0 ? 'due now' : d === 1 ? 'tomorrow' : `in ${d} days`;
+  };
   const ks = skill.keyStats[selectedFamily] ?? {};
   const keyCells = Object.entries(ks)
     .sort((a, b) => a[1].avg - b[1].avg)
@@ -608,17 +694,18 @@ function renderProgress() {
   el.innerHTML = `
     <section class="panel">
       <h2>Your levels</h2>
-      <p class="lead">Each exercise family has its own level. Exercises are aimed slightly above it; a pass raises it, a miss lowers it.</p>
+      <p class="lead">Each exercise type has its own level. Exercises are aimed slightly above it and repeated until you play them clean twice at full tempo. ${nu ? `Next unlock: <b>${esc(familyById(nu.family).name)}</b> after ${nu.remaining} more mastered exercise${nu.remaining === 1 ? '' : 's'}.` : ''}</p>
       <div class="fam-grid">
         ${fams
           .map((f) => {
             const r = ratingOf(skill, f.id);
             const last = skill.lastPlayed[f.id];
-            return `<button class="fam${f.id === selectedFamily ? ' selected' : ''}" data-fam="${f.id}" type="button">
-              <div class="cat">${esc(f.category)}${settings.enabled.includes(f.id) ? '' : ' · off'}</div>
+            const locked = !unlocked.includes(f.id);
+            return `<button class="fam${f.id === selectedFamily ? ' selected' : ''}${locked ? ' locked' : ''}" data-fam="${f.id}" type="button">
+              <div class="cat">${esc(f.category)}${locked ? ' · locked' : settings.enabled.includes(f.id) ? ` · stage ${stageOf(masteredCount(lib, f.id)) + 1}` : ' · off'}</div>
               <div class="name"><span>${esc(f.name)}</span><span class="lvl">${fmtLevel(r)}</span></div>
               <div class="bar"><i style="width:${Math.min(100, r * 10)}%"></i></div>
-              <div class="meta">${skill.runs[f.id] ?? 0} runs${last ? ` · ${new Date(last).toLocaleDateString()}` : ''}</div>
+              <div class="meta">${masteredCount(lib, f.id)} mastered · ${skill.runs[f.id] ?? 0} runs${last ? ` · ${new Date(last).toLocaleDateString()}` : ''}</div>
             </button>`;
           })
           .join('')}
@@ -628,6 +715,23 @@ function renderProgress() {
         <button class="quiet-button" id="practice-fam" type="button">Practise this now</button>
       </div>
       ${keyCells ? `<div class="keys-row">${keyCells}</div>` : '<p class="empty">No runs in this family yet.</p>'}
+    </section>
+    <section class="panel">
+      <h2>Library</h2>
+      <p class="lead">${mastered.length} mastered · ${dueNow} due for review · ${learning.length} in progress. Mastered exercises come back after ${REVIEW_DAYS.join(', ')} days (then every ${REVIEW_DAYS[REVIEW_DAYS.length - 1]}), at most one per block.</p>
+      ${
+        mastered.length + learning.length
+          ? `<div class="scroll"><table><thead><tr><th>Exercise</th><th class="num">Tempo</th><th class="num">Status</th></tr></thead><tbody>
+        ${[...learning, ...mastered]
+          .slice(0, 60)
+          .map(
+            (i) => `<tr><td>${esc(i.title)}<div class="sub">${esc(familyById(i.family).name)} · ${esc(i.subtitle)}</div></td>
+            <td class="num">${i.status === 'mastered' ? i.targetBpm : `${i.bpm} / ${i.targetBpm}`}</td>
+            <td class="num">${i.status === 'mastered' ? `review ${when(i.dueAt ?? t)}` : i.parked ? `retry ${when(i.dueAt ?? t)}` : `learning · ${i.streak}/${CLEAN_NEEDED}`}</td></tr>`,
+          )
+          .join('')}</tbody></table></div>`
+          : '<p class="empty">Nothing mastered yet.</p>'
+      }
     </section>
     <section class="panel">
       <h2>Recent runs</h2>
@@ -661,11 +765,10 @@ function renderProgress() {
   };
   $('#practice-fam').onclick = () => {
     showView('practice');
-    stopAll();
-    newExercise(selectedFamily!);
+    practiseFamily(selectedFamily!);
   };
   $('#export-btn').onclick = async () => {
-    const data = await store.exportAll(settings, skill);
+    const data = await store.exportAll(settings, skill, lib);
     const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -677,7 +780,7 @@ function renderProgress() {
     $('#backup-msg').textContent = 'Export started. If nothing downloads, use Copy JSON.';
   };
   $('#copy-btn').onclick = async () => {
-    const data = await store.exportAll(settings, skill);
+    const data = await store.exportAll(settings, skill, lib);
     try {
       await navigator.clipboard.writeText(JSON.stringify(data));
       $('#backup-msg').textContent = 'Copied to the clipboard.';
@@ -692,6 +795,7 @@ function renderProgress() {
       const data = JSON.parse(await file.text());
       await store.importAll(data);
       await loadState();
+      loadCurrent();
       $('#backup-msg').textContent = `Imported ${runs.length} runs.`;
       renderProgress();
     } catch (err) {
@@ -740,7 +844,8 @@ function renderSettings() {
         <label class="field"><span>Pass mark</span>
           <select id="s-pass">${[70, 75, 80, 85, 90].map((v) => opt(String(v), `${v} overall (and 90 % notes)`, String(settings.passThreshold))).join('')}</select>
         </label>
-        <div class="field"><span>Exercise families in the mix</span>
+        <label class="check"><input id="s-unlock" type="checkbox"${settings.unlockAll ? ' checked' : ''}> Unlock all exercise types now (skip the gradual unlocking)</label>
+        <div class="field"><span>Exercise types in the mix</span><small>Locked types join once unlocked; unticked ones never come up.</small>
           <div class="checks">${FAMILIES.map((f) => `<label class="check"><input type="checkbox" data-en="${f.id}"${settings.enabled.includes(f.id) ? ' checked' : ''}> ${esc(f.name)}</label>`).join('')}</div>
         </div>
         <label class="field"><span>Theme</span>
@@ -798,6 +903,10 @@ function renderSettings() {
       void saveSettings();
     };
   }
+  ($('#s-unlock') as HTMLInputElement).onchange = (e) => {
+    settings.unlockAll = (e.target as HTMLInputElement).checked;
+    void saveSettings();
+  };
   $('#s-calib').onclick = calibrate;
   $('#s-reset').onclick = () => {
     $('#reset-confirm').innerHTML = ' <button class="quiet-button" id="s-reset-yes" type="button" style="color:var(--danger)">Yes, delete everything</button>';
@@ -805,7 +914,7 @@ function renderSettings() {
       await store.clearAll();
       await loadState();
       renderSettings();
-      newExercise();
+      loadCurrent();
     };
   };
 }
@@ -847,6 +956,7 @@ function calibrate() {
 async function loadState() {
   settings = await store.loadSettings();
   skill = await store.loadSkill();
+  lib = await store.loadLibrary();
   runs = await store.allRuns();
   midi.inputId = settings.inputId;
   midi.outputId = settings.outputId;
@@ -866,7 +976,7 @@ async function boot() {
   midiLabel();
   void midi.init();
   await loadNotationFonts();
-  newExercise();
+  loadCurrent();
   let rt = 0;
   window.addEventListener('resize', () => {
     clearTimeout(rt);
@@ -884,8 +994,11 @@ void boot();
 
 // Small hook for automated browser checks.
 (window as unknown as { __pp: unknown }).__pp = {
-  newExercise,
+  newExercise: (f?: FamilyId) => (f ? practiseFamily(f) : loadCurrent()),
   startRun,
+  lib: () => lib,
+  item: () => item,
+  next: () => $('#r-next').click(),
   midi,
   current: () => cur,
   t0: () => t0Perf,

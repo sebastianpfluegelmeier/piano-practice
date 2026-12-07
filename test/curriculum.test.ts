@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import {
+  emptyLibrary, planBlock, currentItem, advance, applyRun, exerciseOf, unlockedFamilies, nextUnlock,
+  gate, allowedKeys, START_FAMILIES, BLOCK_SIZE, MAX_ATTEMPTS, type Library,
+} from '../src/curriculum';
+import { emptySkill } from '../src/skill';
+import { makeRng } from '../src/rng';
+import { FAMILIES } from '../src/engine';
+import type { RunScores } from '../src/types';
+
+const sc = (overall: number, notes = 100): RunScores => ({
+  overall, notes, timing: overall, dynamics: overall, articulation: null, meanAbsMs: 10, tendencyMs: 0, syncMs: null,
+  velocityCv: 0.05, matched: 10, missed: 0, extra: 0, passed: overall >= 80 && notes >= 90,
+});
+
+function fresh(): Library {
+  return emptyLibrary();
+}
+
+describe('curriculum', () => {
+  it('starts with the four starter families and blocks of three', () => {
+    const lib = fresh();
+    const skill = emptySkill();
+    const fams = unlockedFamilies(lib, false);
+    expect(fams).toEqual(START_FAMILIES);
+    lib.session.block = planBlock(lib, skill, fams, makeRng(1));
+    expect(lib.session.block.slots.length).toBe(BLOCK_SIZE);
+    expect(lib.session.block.category).toBe('Technique');
+  });
+
+  it('repeats an item until two clean passes at full tempo', () => {
+    const lib = fresh();
+    const skill = emptySkill();
+    const fams = unlockedFamilies(lib, false);
+    lib.session.block = planBlock(lib, skill, fams, makeRng(2));
+    const item = currentItem(lib, skill, makeRng(3), 42)!;
+    expect(item.bpm).toBeLessThan(item.targetBpm);
+    let guard = 0;
+    let step;
+    do {
+      step = applyRun(item, exerciseOf(item), sc(95), 80);
+      guard++;
+    } while (!step.done && guard < 20);
+    expect(step.outcome).toBe('mastered');
+    expect(item.status).toBe('mastered');
+    expect(item.dueAt! - Date.now()).toBeGreaterThan(23 * 3600e3);
+  });
+
+  it('slows down on a fail and parks after too many attempts', () => {
+    const lib = fresh();
+    const skill = emptySkill();
+    lib.session.block = planBlock(lib, skill, unlockedFamilies(lib, false), makeRng(4));
+    const item = currentItem(lib, skill, makeRng(5), 7)!;
+    const bpm0 = item.bpm;
+    const s1 = applyRun(item, exerciseOf(item), sc(50, 70), 80);
+    expect(s1.outcome).toBe('slower');
+    expect(item.bpm).toBeLessThan(bpm0);
+    let last = s1;
+    for (let i = 1; i < MAX_ATTEMPTS; i++) last = applyRun(item, exerciseOf(item), sc(50, 70), 80);
+    expect(last.outcome).toBe('parked');
+    expect(last.done).toBe(true);
+  });
+
+  it('reviews mastered items with growing intervals and lapses back to learning', () => {
+    const lib = fresh();
+    const skill = emptySkill();
+    lib.session.block = planBlock(lib, skill, unlockedFamilies(lib, false), makeRng(6));
+    const item = currentItem(lib, skill, makeRng(7), 9)!;
+    item.bpm = item.targetBpm;
+    applyRun(item, exerciseOf(item), sc(95), 80);
+    applyRun(item, exerciseOf(item), sc(95), 80);
+    expect(item.status).toBe('mastered');
+    item.dueAt = Date.now() - 1;
+    // next block in that family should include the review first
+    lib.session.lastCategory = 'Rhythm';
+    const b = planBlock(lib, { ...skill, lastPlayed: {} }, [item.family], makeRng(8));
+    expect(b.slots[0]).toBe(item.id);
+    lib.session.block = b;
+    const again = currentItem(lib, skill, makeRng(9), 10)!;
+    expect(again.reviewing).toBe(true);
+    const r = applyRun(again, exerciseOf(again), sc(93), 80);
+    expect(r.outcome).toBe('reviewed');
+    expect(again.dueAt! - Date.now()).toBeGreaterThan(2.5 * 86400e3);
+    again.dueAt = Date.now() - 1;
+    lib.session.block = planBlock(lib, skill, [item.family], makeRng(10));
+    const third = currentItem(lib, skill, makeRng(11), 12)!;
+    const lapse = applyRun(third, exerciseOf(third), sc(70), 80);
+    expect(lapse.outcome).toBe('lapsed');
+    expect(third.status).toBe('learning');
+    expect(lapse.done).toBe(false);
+  });
+
+  it('unlocks one family per three masteries', () => {
+    const lib = fresh();
+    for (let i = 0; i < 7; i++) lib.items.push({ masteredAt: 1 } as never);
+    expect(unlockedFamilies(lib, false).length).toBe(START_FAMILIES.length + 2);
+    expect(nextUnlock(lib)).toEqual({ family: 'coordination', remaining: 2 });
+  });
+
+  it('gates variants by stage', () => {
+    expect(allowedKeys(0).has('C')).toBe(true);
+    expect(allowedKeys(0).has('D')).toBe(false);
+    const p = { key: { tonic: { letter: 0, acc: 0, octave: 4 }, mode: 'major' }, pattern: 'russian', octaves: 1, art: 'legato', dyn: 'even', sub: 2 };
+    expect(gate('scale', p, 0)).toBe(false);
+    expect(gate('scale', { ...p, pattern: 'R' }, 0)).toBe(true);
+    expect(gate('scale', p, 4)).toBe(true);
+  });
+
+  it('cycles blocks through categories and generates playable items for every family', () => {
+    const lib = fresh();
+    const skill = emptySkill();
+    const fams = FAMILIES.map((f) => f.id);
+    const rng = makeRng(13);
+    lib.session.block = planBlock(lib, skill, fams, rng);
+    const cats: string[] = [];
+    for (let k = 0; k < 9 * BLOCK_SIZE; k++) {
+      const it = currentItem(lib, skill, rng, 100 + k)!;
+      const ex = exerciseOf(it);
+      expect(ex.events.length + (ex.slots?.length ?? 0)).toBeGreaterThan(0);
+      if (lib.session.block!.index === 0) cats.push(lib.session.block!.category);
+      advance(lib, skill, fams, rng);
+    }
+    expect(cats.slice(0, 3)).toEqual(['Technique', 'Harmony', 'Rhythm']);
+  });
+});

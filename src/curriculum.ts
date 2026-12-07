@@ -1,0 +1,384 @@
+// What to practise next: items that are repeated until mastered, blocks of three,
+// spaced review of mastered items, gradual unlocking and staged variants.
+import type { Exercise, FamilyId, RunScores } from './types';
+import { FAMILIES, familyById, generate, retempo } from './engine';
+import { keyId, type Key } from './theory';
+import { keyWeightFn, ratingOf, targetDifficulty, type SkillState } from './skill';
+import type { Rng } from './rng';
+
+export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm'];
+export const UNLOCK_ORDER: FamilyId[] = [
+  'arpeggio', 'progression', 'coordination', 'trill', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
+];
+/** Mastered items needed per newly unlocked family. */
+export const UNLOCK_EVERY = 3;
+export const BLOCK_SIZE = 3;
+export const CLEAN_SCORE = 90;
+export const CLEAN_NEEDED = 2;
+export const MAX_ATTEMPTS = 8;
+export const START_TEMPO = 0.85;
+/** Most difficulty tempo may contribute (≈ 1.4× the family's reference speed). */
+export const MAX_TEMPO_PART = 0.8;
+export const REVIEW_DAYS = [1, 3, 7, 14, 30];
+const DAY = 86_400_000;
+
+export interface Item {
+  id: string;
+  family: FamilyId;
+  params: any;
+  seed: number;
+  title: string;
+  subtitle: string;
+  keyId: string;
+  targetBpm: number;
+  bpm: number; // current working tempo
+  difficulty: number; // at target tempo
+  status: 'learning' | 'mastered';
+  streak: number; // clean passes in a row at target tempo
+  attempts: number; // runs in the current learning phase
+  bestScore: number;
+  createdAt: number;
+  masteredAt?: number;
+  dueAt?: number; // next review (mastered) or retry (parked)
+  intervalIdx: number; // index into REVIEW_DAYS
+  reviews: number;
+  lapses: number;
+  parked?: boolean;
+  reviewing?: boolean; // current visit is a review
+}
+
+export interface Block {
+  family: FamilyId;
+  category: string;
+  slots: (string | null)[]; // item ids; null = generate when reached
+  index: number;
+}
+
+export interface Session {
+  block: Block | null;
+  lastCategory?: string;
+  lastFamily?: FamilyId;
+  blocksDone: number;
+}
+
+export interface Library {
+  items: Item[];
+  session: Session;
+}
+
+export function emptyLibrary(): Library {
+  return { items: [], session: { block: null, blocksDone: 0 } };
+}
+
+// ---------------------------------------------------------------- unlocking
+
+export function masteredCount(lib: Library, f?: FamilyId): number {
+  return lib.items.filter((i) => i.masteredAt !== undefined && (!f || i.family === f)).length;
+}
+
+export function unlockedFamilies(lib: Library, unlockAll: boolean): FamilyId[] {
+  if (unlockAll) return FAMILIES.map((f) => f.id);
+  const n = Math.floor(masteredCount(lib) / UNLOCK_EVERY);
+  return [...START_FAMILIES, ...UNLOCK_ORDER.slice(0, n)];
+}
+
+/** How many more masteries until the next family unlocks, and which one. */
+export function nextUnlock(lib: Library): { family: FamilyId; remaining: number } | null {
+  const total = masteredCount(lib);
+  const n = Math.floor(total / UNLOCK_EVERY);
+  if (n >= UNLOCK_ORDER.length) return null;
+  return { family: UNLOCK_ORDER[n], remaining: UNLOCK_EVERY * (n + 1) - total };
+}
+
+export function available(lib: Library, enabled: FamilyId[], unlockAll: boolean): FamilyId[] {
+  const u = unlockedFamilies(lib, unlockAll).filter((f) => enabled.includes(f));
+  return u.length ? u : enabled.length ? enabled : START_FAMILIES;
+}
+
+// ---------------------------------------------------------------- staged variants
+
+/** Every two masteries in a family open the next stage of variants. */
+export const stageOf = (mastered: number) => Math.floor(mastered / 2);
+
+const MAJOR_PATH = ['C', 'G', 'F', 'D', 'Bb', 'A', 'Eb', 'E', 'Ab', 'B', 'Db', 'F#'];
+const MINOR_PATH = ['Am', 'Em', 'Dm', 'Bm', 'Gm', 'F#m', 'Cm', 'C#m', 'Fm', 'G#m', 'Bbm', 'Ebm'];
+
+/** Keys open along the circle of fifths: two at first, one more per mastered item. */
+export function allowedKeys(mastered: number): Set<string> {
+  const n = Math.min(12, 2 + mastered);
+  return new Set([...MAJOR_PATH.slice(0, n), ...MINOR_PATH.slice(0, Math.max(1, n - 2))]);
+}
+
+/** Does a sampled variant fit the learning stage? */
+export function gate(f: FamilyId, p: any, mastered: number): boolean {
+  const st = stageOf(mastered);
+  if (p.key && !allowedKeys(mastered).has(keyId(p.key as Key))) return false;
+  const hands: string | undefined = p.hands ?? p.pattern;
+  if (hands) {
+    if (st < 1 && !['R', 'L'].includes(hands)) return false;
+    if (st < 2 && hands === 'russian') return false;
+  }
+  if (st < 2 && (p.art === 'staccato' || p.dyn === 'cresc' || p.contrast || p.comp || p.free)) return false;
+  if (st < 1 && p.octaves === 2) return false;
+  if (f === 'scale' && st < 1 && p.key?.mode === 'minor') return false;
+  switch (f) {
+    case 'arpeggio':
+      if ((p.chord === 'dom7' && st < 1) || (p.chord === 'dim7' && st < 2)) return false;
+      break;
+    case 'thumbUnder':
+      if (p.k > 2 + st) return false;
+      break;
+    case 'trill':
+      if (p.pair > 2 + st || (p.burst === 8 && st < 1) || (p.burst === 6 && st < 2)) return false;
+      break;
+    case 'rotation':
+      if (p.interval > 1 + st) return false;
+      break;
+    case 'independence':
+      if (p.rhythm === 16 && st < 1) return false;
+      break;
+    case 'slurs':
+      if (p.pair > 2 + st) return false;
+      break;
+    case 'ricochet':
+      if ((p.rhythm === 'triplet' && st < 1) || (p.rhythm === 'sixteenths' && st < 2)) return false;
+      break;
+    case 'chords':
+      if (p.tier > 1 + st || (p.inversion === 'led' && st < 1) || (['rootless', 'drop2'].includes(p.style) && st < 3)) return false;
+      break;
+    case 'progression':
+      if (p.level > 1 + st || (['rootless', 'drop2'].includes(p.style) && st < 3)) return false;
+      break;
+    case 'rhythm':
+      if (p.tier > 1 + st || (p.lhPulse && st < 1) || (p.poly !== 'none' && st < 3)) return false;
+      break;
+    case 'coordination': {
+      const lhStage: Record<string, number> = { block: 0, rootFifth: 0, waltz: 1, alberti: 1, broken: 1, stride: 2 };
+      if ((lhStage[p.lh] ?? 0) > st || p.rhTier > 1 + st) return false;
+      break;
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- items
+
+export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, seed: number): Item {
+  const fam = familyById(f);
+  const m = masteredCount(lib, f);
+  const g = generate(fam, targetDifficulty(skill, f, rng), seed, keyWeightFn(skill, f), (p) => gate(f, p, m), MAX_TEMPO_PART);
+  const ex = g.exercise;
+  const start = Math.max(fam.tempo.min, Math.round((ex.bpm * START_TEMPO) / 2) * 2);
+  return {
+    id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`,
+    family: f,
+    params: g.params,
+    seed,
+    title: ex.title,
+    subtitle: ex.subtitle,
+    keyId: keyId(ex.key),
+    targetBpm: ex.bpm,
+    bpm: start,
+    difficulty: ex.difficulty,
+    status: 'learning',
+    streak: 0,
+    attempts: 0,
+    bestScore: 0,
+    createdAt: Date.now(),
+    intervalIdx: 0,
+    reviews: 0,
+    lapses: 0,
+  };
+}
+
+export function exerciseOf(item: Item): Exercise {
+  return retempo(familyById(item.family), item.params, item.bpm, item.seed);
+}
+
+export type Outcome =
+  | 'mastered' // second clean pass at target tempo
+  | 'clean' // first clean pass at target tempo
+  | 'faster' // passed below target, tempo goes up
+  | 'stay' // passed at target, but not clean
+  | 'slower' // failed, tempo goes down
+  | 'parked' // too many attempts, comes back tomorrow
+  | 'reviewed' // review passed, next review later
+  | 'lapsed'; // review failed, back to learning
+
+export interface Step {
+  outcome: Outcome;
+  done: boolean; // move on to the next slot
+  ratingOutcome: number | null; // 0..1 fed into the level, null = no level change
+  message: string;
+}
+
+const fmtDays = (d: number) => (d === 1 ? 'tomorrow' : `in ${d} days`);
+
+/** Advance an item after a scored run. Mutates the item. */
+export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold: number, now = Date.now()): Step {
+  const fam = familyById(item.family);
+  const atTarget = ex.bpm >= item.targetBpm;
+  const clean = sc.overall >= CLEAN_SCORE && sc.notes >= 90;
+  const passed = sc.overall >= passThreshold && sc.notes >= 90;
+  item.bestScore = Math.max(item.bestScore, sc.overall);
+
+  if (item.reviewing) {
+    item.reviewing = false;
+    item.reviews++;
+    if (clean && atTarget) {
+      item.intervalIdx = Math.min(REVIEW_DAYS.length - 1, item.intervalIdx + 1);
+      const d = REVIEW_DAYS[item.intervalIdx];
+      item.dueAt = now + d * DAY;
+      return { outcome: 'reviewed', done: true, ratingOutcome: 1, message: `Still clean. Next review ${fmtDays(d)}.` };
+    }
+    item.lapses++;
+    item.status = 'learning';
+    item.streak = 0;
+    item.attempts = 0;
+    item.intervalIdx = 0;
+    item.dueAt = undefined;
+    item.bpm = Math.max(fam.tempo.min, Math.round((item.targetBpm * 0.9) / 2) * 2);
+    return { outcome: 'lapsed', done: false, ratingOutcome: 0.3, message: `This one slipped. Back to learning it at ${item.bpm} BPM until it is clean twice.` };
+  }
+
+  item.attempts++;
+  let step: Step;
+  if (clean && atTarget) {
+    item.streak++;
+    if (item.streak >= CLEAN_NEEDED) {
+      item.status = 'mastered';
+      item.masteredAt ??= now;
+      item.parked = false;
+      item.intervalIdx = 0;
+      item.dueAt = now + REVIEW_DAYS[0] * DAY;
+      const effort = item.attempts <= 3 ? 1 : Math.max(0.55, 1 - (item.attempts - 3) * 0.08);
+      return { outcome: 'mastered', done: true, ratingOutcome: effort, message: 'Mastered: two clean runs at full tempo. It comes back for review tomorrow.' };
+    }
+    step = { outcome: 'clean', done: false, ratingOutcome: null, message: `Clean at full tempo (${item.streak}/${CLEAN_NEEDED}). Once more.` };
+  } else if (passed && !atTarget) {
+    item.streak = 0;
+    item.bpm = Math.min(item.targetBpm, Math.max(item.bpm + 2, Math.round((item.bpm * 1.05) / 2) * 2));
+    step = { outcome: 'faster', done: false, ratingOutcome: null, message: `Good. Tempo up to ${item.bpm}${item.bpm >= item.targetBpm ? ' (full tempo)' : ` of ${item.targetBpm}`}.` };
+  } else if (passed) {
+    item.streak = 0;
+    step = { outcome: 'stay', done: false, ratingOutcome: null, message: `Passed, but clean means ${CLEAN_SCORE}+. Same tempo again.` };
+  } else {
+    item.streak = 0;
+    item.bpm = Math.max(fam.tempo.min, Math.min(item.bpm - 2, Math.round((item.bpm * 0.95) / 2) * 2));
+    step = { outcome: 'slower', done: false, ratingOutcome: null, message: `Not yet. A bit slower: ${item.bpm} BPM.` };
+  }
+  if (item.attempts >= MAX_ATTEMPTS) {
+    item.parked = true;
+    item.dueAt = now + DAY;
+    item.attempts = 0;
+    return { outcome: 'parked', done: true, ratingOutcome: 0.2, message: 'That one is tough today. It comes back tomorrow; moving on.' };
+  }
+  return step;
+}
+
+/** Skip the current item: it comes back tomorrow, no level change. */
+export function skipItem(item: Item, now = Date.now()) {
+  item.reviewing = false;
+  if (item.status === 'learning') {
+    item.parked = true;
+    item.attempts = 0;
+  }
+  item.dueAt = now + DAY;
+}
+
+// ---------------------------------------------------------------- blocks
+
+const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm'];
+const catOf = (f: FamilyId) => {
+  const c = familyById(f).category;
+  return c === 'Coordination' ? 'Rhythm' : c;
+};
+
+export function dueItems(lib: Library, f: FamilyId, now = Date.now()): Item[] {
+  return lib.items
+    .filter((i) => i.family === f && i.dueAt !== undefined && i.dueAt <= now && (i.status === 'mastered' || i.parked))
+    .sort((a, b) => a.dueAt! - b.dueAt!);
+}
+
+export function planBlock(lib: Library, skill: SkillState, fams: FamilyId[], rng: Rng, now = Date.now()): Block {
+  const s = lib.session;
+  // Rotate categories: technique → harmony → rhythm/coordination.
+  const start = s.lastCategory ? (CATEGORY_ORDER.indexOf(s.lastCategory) + 1) % CATEGORY_ORDER.length : 0;
+  let pool: FamilyId[] = [];
+  let category = CATEGORY_ORDER[start];
+  for (let k = 0; k < CATEGORY_ORDER.length && !pool.length; k++) {
+    category = CATEGORY_ORDER[(start + k) % CATEGORY_ORDER.length];
+    pool = fams.filter((f) => catOf(f) === category);
+  }
+  if (!pool.length) {
+    pool = fams;
+    category = catOf(fams[0]);
+  }
+  const weights = pool.map((f) => {
+    const last = skill.lastPlayed[f];
+    let w = last === undefined ? 3 : 1 + Math.min((now - last) / 3.6e6, 72) / 24;
+    w += 0.5 * Math.min(3, dueItems(lib, f, now).length);
+    if (f === s.lastFamily && pool.length > 1) w *= 0.2;
+    return w;
+  });
+  let r = rng() * weights.reduce((a, b) => a + b, 0);
+  let family = pool[pool.length - 1];
+  for (let i = 0; i < pool.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      family = pool[i];
+      break;
+    }
+  }
+  // At most one review (or parked retry) per block, first as a warm-up; the rest is new material.
+  const due = dueItems(lib, family, now);
+  const slots: (string | null)[] = [];
+  if (due.length) slots.push(due[0].id);
+  while (slots.length < BLOCK_SIZE) slots.push(null);
+  return { family, category, slots, index: 0 };
+}
+
+/** Item for the current slot, generating a new one if needed. */
+export function currentItem(lib: Library, skill: SkillState, rng: Rng, seed: number): Item | null {
+  const b = lib.session.block;
+  if (!b) return null;
+  const id = b.slots[b.index];
+  let item = id ? lib.items.find((i) => i.id === id) : undefined;
+  if (!item) {
+    item = newItem(lib, skill, b.family, rng, seed);
+    lib.items.push(item);
+    b.slots[b.index] = item.id;
+  } else if (item.status === 'mastered' && !item.reviewing && item.dueAt !== undefined && item.dueAt <= Date.now()) {
+    item.reviewing = true;
+    item.bpm = item.targetBpm;
+  } else if (item.parked && item.status === 'learning') {
+    item.parked = false;
+  }
+  return item;
+}
+
+/** Move to the next slot, or to a new block. Returns true when a new block started. */
+export function advance(lib: Library, skill: SkillState, fams: FamilyId[], rng: Rng): boolean {
+  const s = lib.session;
+  if (s.block && s.block.index + 1 < s.block.slots.length) {
+    s.block.index++;
+    return false;
+  }
+  if (s.block) {
+    s.lastCategory = s.block.category;
+    s.lastFamily = s.block.family;
+    s.blocksDone++;
+  }
+  s.block = planBlock(lib, skill, fams, rng);
+  return true;
+}
+
+/** Ensure there is a usable block (e.g. after settings changed). */
+export function ensureBlock(lib: Library, skill: SkillState, fams: FamilyId[], rng: Rng) {
+  const b = lib.session.block;
+  if (!b || !fams.includes(b.family) || b.index >= b.slots.length) {
+    lib.session.block = planBlock(lib, skill, fams, rng);
+  }
+}
+
+export { ratingOf };

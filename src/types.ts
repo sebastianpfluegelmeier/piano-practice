@@ -107,4 +107,7 @@ export interface RunRecord {
   ratingBefore: number;
   ratingAfter: number;
   scores: RunScores;
+  itemId?: string;
+  outcome?: string;
+  review?: boolean;
 }

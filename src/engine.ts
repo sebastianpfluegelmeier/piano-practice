@@ -46,16 +46,28 @@ export interface Generated {
  * Sample random variants of a family and pick one whose difficulty lands near `target`.
  * Structure (key, pattern, hands…) is random; tempo is solved for so that the total fits.
  */
-export function generate(f: Family, target: number, seed: number, keyWeight: Ctx['keyWeight'] = () => 1): Generated {
+export function generate(
+  f: Family,
+  target: number,
+  seed: number,
+  keyWeight: Ctx['keyWeight'] = () => 1,
+  accept: (p: any) => boolean = () => true,
+  maxTempo = Infinity,
+): Generated {
   const rng = makeRng(seed);
   const ctx: Ctx = { rng, keyWeight };
   type Cand = { p: unknown; s: number; lo: number; hi: number };
   const cands: Cand[] = [];
-  for (let i = 0; i < 40; i++) {
+  const rejected: Cand[] = [];
+  for (let i = 0; i < 400 && cands.length < 40; i++) {
     const p = f.sample(ctx);
     const s = f.structural(p);
-    cands.push({ p, s, lo: s + tempoDifficulty(f, p, f.tempo.min), hi: s + tempoDifficulty(f, p, f.tempo.max) });
+    const c = { p, s, lo: s + tempoDifficulty(f, p, f.tempo.min), hi: s + tempoDifficulty(f, p, f.tempo.max) };
+    if (accept(p)) cands.push(c);
+    else if (rejected.length < 40) rejected.push(c);
   }
+  // If the gate lets nothing through, fall back to ungated variants.
+  if (!cands.length) cands.push(...rejected);
   const feasible = cands.filter((c) => c.lo <= target + 0.25 && c.hi >= target - 0.25);
   let chosen: Cand;
   if (feasible.length) {
@@ -77,7 +89,8 @@ export function generate(f: Family, target: number, seed: number, keyWeight: Ctx
       return db < da ? b : a;
     });
   }
-  const bpm = bpmFor(f, chosen.p, target - chosen.s);
+  // Tempo may carry only part of the difficulty; beyond that the structure has to get harder.
+  const bpm = bpmFor(f, chosen.p, Math.min(maxTempo, target - chosen.s));
   return { exercise: buildExercise(f, chosen.p, bpm, seed), params: chosen.p };
 }
 
