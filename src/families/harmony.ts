@@ -14,6 +14,25 @@ const COUNT_D: Record<Count, number> = { 2: 0, 3: 0.15, 4: 0.3, 6: 0.5, 8: 0.7 }
 /** Chord roots in circle-of-fifths order: few accidentals first. */
 export const ROOT_PATH = ['C', 'G', 'F', 'D', 'Bb', 'A', 'Eb', 'E', 'Ab', 'B', 'Db', 'F#'];
 
+/**
+ * Chord start beats and lengths so a sequence fills 1, 2, 4 or 8 bars:
+ * when the count doesn't divide evenly, the last chords are held twice as long.
+ */
+export function chordTimes(count: number, perBar: number): { beat: number; dur: number }[] {
+  const unit = 4 / perBar;
+  let bars = 1;
+  while (bars < (count * unit) / 4 - 1e-9) bars *= 2;
+  const extra = (bars * 4) / unit - count;
+  const out: { beat: number; dur: number }[] = [];
+  let beat = 0;
+  for (let i = 0; i < count; i++) {
+    const dur = (i >= count - extra ? 2 : 1) * unit;
+    out.push({ beat, dur });
+    beat += dur;
+  }
+  return out;
+}
+
 const STYLE_D: Record<VoicingStyle, number> = { triad: 0, seventh: 0.5, shell: 0.6, rootless: 1.2, drop2: 1.0 };
 const STYLE_NAME: Record<VoicingStyle, string> = {
   triad: 'triads, LH root',
@@ -77,10 +96,10 @@ export const progression: Family<ProgP> = {
     const seq = new Seq();
     const labels: ChordLabel[] = [];
     const slots: ChordSlot[] = [];
-    const dur = 4 / p.perBar;
+    const times = chordTimes(chords.length, p.perBar);
     let prev: Voicing | null = null;
     chords.forEach((c, i) => {
-      const beat = i * dur;
+      const { beat, dur } = times[i];
       const root = rootOf(p.key, c);
       labels.push({ beat, text: symbolOf(p.key, c), roman: romanOf(p.key, c) });
       if (p.free) {
@@ -90,15 +109,19 @@ export const progression: Family<ProgP> = {
       }
       const v = voice(root, c.quality, p.style, prev);
       prev = v;
-      seq.chord('L', v.lh, beat, dur);
+      seq.chordLong('L', v.lh, beat, dur, 4);
       if (p.comp) {
-        seq.chord('R', v.rh, beat, 1.5, { art: 'normal' });
-        seq.chord('R', v.rh, beat + 1.5, 0.5, { art: 'staccato', accent: true });
+        // Charleston in every bar the chord lasts.
+        for (let b = beat; b < beat + dur - 1e-6; b += 4) {
+          seq.chord('R', v.rh, b, 1.5, { art: 'normal' });
+          seq.chord('R', v.rh, b + 1.5, 0.5, { art: 'staccato', accent: true });
+        }
       } else {
-        seq.chord('R', v.rh, beat, dur);
+        seq.chordLong('R', v.rh, beat, dur, 4);
       }
     });
-    const bars = Math.ceil((chords.length * dur) / 4);
+    const last = times[times.length - 1];
+    const bars = Math.ceil((last.beat + last.dur) / 4);
     return {
       title: `Progression · level ${p.level}`,
       subtitle: `${keyLabel(p.key)} · ${p.free ? 'your own voicings' : STYLE_NAME[p.style]}${p.comp ? ' · Charleston comping' : ''}`,
@@ -172,7 +195,7 @@ export const chords: Family<ChordP> = {
     const slots: ChordSlot[] = [];
     const count = p.count ?? 8;
     const rootPool = ROOT_PATH.slice(0, Math.max(3, Math.min(12, p.roots ?? 12)));
-    const dur = 4 / p.perBar;
+    const times = chordTimes(count, p.perBar);
     let prev: Voicing | null = null;
     let lastRoot = '';
     for (let i = 0; i < count; i++) {
@@ -181,7 +204,7 @@ export const chords: Family<ChordP> = {
       lastRoot = rootName;
       const root = pitch(rootName);
       const q = pick(rng, TIERS[p.tier - 1]);
-      const beat = i * dur;
+      const { beat, dur } = times[i];
       labels.push({ beat, text: chordSymbol(root, q) });
       if (p.free) {
         const { required, allowed } = chordPcs(root, q);
@@ -190,8 +213,8 @@ export const chords: Family<ChordP> = {
       }
       const v = voice(root, q, p.style, p.inversion === 'root' ? null : prev, p.inversion === 'root' ? { inversion: 0 } : {});
       prev = v;
-      seq.chord('L', v.lh, beat, dur);
-      seq.chord('R', v.rh, beat, dur);
+      seq.chordLong('L', v.lh, beat, dur, 4);
+      seq.chordLong('R', v.rh, beat, dur, 4);
     }
     return {
       title: 'Chord voicings',
@@ -202,7 +225,7 @@ export const chords: Family<ChordP> = {
       params: { tier: p.tier, count, roots: rootPool.length, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed },
       key: makeKey('C', 'major'),
       beatsPerBar: 4,
-      totalBeats: Math.ceil((count * dur) / 4) * 4,
+      totalBeats: Math.ceil((times[count - 1].beat + times[count - 1].dur) / 4) * 4,
       events: seq.events,
       slots: p.free ? slots : undefined,
       labels,

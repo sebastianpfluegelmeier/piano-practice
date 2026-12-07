@@ -73,7 +73,10 @@ const evenScore = (c: number) => 100 * clamp((0.3 - c) / 0.22, 0, 1);
 export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80): ScoreOutput {
   if (ex.slots) return scoreSlots(ex, played, passThreshold);
   const beatMs = 60000 / ex.bpm;
-  const evs = ex.events.map((e, i) => ({ e, i, t: e.beat * beatMs })).sort((a, b) => a.t - b.t || a.e.midi - b.e.midi);
+  const evs = ex.events
+    .map((e, i) => ({ e, i, t: e.beat * beatMs }))
+    .filter((x) => !x.e.tied)
+    .sort((a, b) => a.t - b.t || a.e.midi - b.e.midi);
 
   // Typical gap between distinct onsets → timing tolerance.
   const onsets = [...new Set(evs.map((x) => Math.round(x.t)))].sort((a, b) => a - b);
@@ -119,7 +122,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   const endMs = ex.totalBeats * beatMs;
   const extra = played.filter((p, pi) => !used.has(pi) && p.on > -0.5 * beatMs && p.on < endMs + 0.5 * beatMs).length;
   const matched = match.size;
-  const expected = ex.events.length;
+  const expected = evs.length;
   const notes = accuracy(expected - matched, extra, expected);
 
   // Timing.
@@ -180,7 +183,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   let artOk = 0;
   let artN = 0;
   const lane = (hand: Hand, voice: number) =>
-    ex.events.map((e, i) => ({ e, i })).filter((x) => x.e.hand === hand && x.e.voice === voice).sort((a, b) => a.e.beat - b.e.beat);
+    ex.events.map((e, i) => ({ e, i })).filter((x) => !x.e.tied && x.e.hand === hand && x.e.voice === voice).sort((a, b) => a.e.beat - b.e.beat);
   for (const hand of ['R', 'L'] as Hand[]) {
     for (const voice of [0, 1]) {
       const l = lane(hand, voice);

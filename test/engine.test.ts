@@ -155,3 +155,35 @@ describe('mistakes weigh heavily', () => {
     expect(one.scores.overall).toBeGreaterThan(85);
   });
 });
+
+describe('musical lengths', () => {
+  it('every exercise is 1, 2, 4, 8 or 16 bars and repeats 1×, 2× or 4×', async () => {
+    const { autoReps } = await import('../src/engine');
+    for (const f of FAMILIES) {
+      for (let i = 0; i < 80; i++) {
+        const { exercise: ex } = generate(f, 1 + (i % 8), 3000 + i);
+        const bars = ex.totalBeats / ex.beatsPerBar;
+        expect([1, 2, 4, 8, 16], `${f.id} ${ex.subtitle}`).toContain(bars);
+        expect([1, 2, 4]).toContain(autoReps(ex, f.maxReps));
+        // nothing sounds past the end
+        for (const e of ex.events) expect(e.beat + e.dur).toBeLessThanOrEqual(ex.totalBeats + 1e-6);
+      }
+    }
+  });
+  it('held chords crossing a barline are tied, not re-struck', async () => {
+    const { chordTimes } = await import('../src/families/harmony');
+    expect(chordTimes(3, 1)).toEqual([{ beat: 0, dur: 4 }, { beat: 4, dur: 4 }, { beat: 8, dur: 8 }]);
+    expect(chordTimes(6, 1).map((t) => t.dur / 4)).toEqual([1, 1, 1, 1, 2, 2]);
+    expect(chordTimes(3, 2).map((t) => t.dur)).toEqual([2, 2, 4]);
+    const f = FAMILIES.find((x) => x.id === 'chords')!;
+    const ex = f.build({ tier: 1, count: 3, roots: 3, style: 'triad', inversion: 'root', perBar: 1, free: false, seed: 5 }, 80);
+    const tied = ex.events.filter((e) => e.tied);
+    expect(tied.length).toBeGreaterThan(0);
+    expect(tied.every((e) => e.beat === 12)).toBe(true);
+    // scoring ignores tied continuations
+    const beatMs = 60000 / 80;
+    const played = ex.events.filter((e) => !e.tied).map((e) => ({ midi: e.midi, vel: 70, on: e.beat * beatMs, off: e.beat * beatMs + 500 }));
+    const out = scoreRun({ ...ex, family: 'chords', seed: 1, bpm: 80, difficulty: 1, structural: 1 }, played);
+    expect(out.scores.notes).toBe(100);
+  });
+});

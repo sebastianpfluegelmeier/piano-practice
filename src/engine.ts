@@ -27,8 +27,13 @@ export function bpmFor(f: Family, p: unknown, td: number): number {
 export function buildExercise(f: Family, p: unknown, bpm: number, seed: number): Exercise {
   const built = f.build(p, bpm);
   const structural = f.structural(p);
+  // Safety net: loops are 1, 2, 4, 8 or 16 bars (extra bars are rests).
+  const bars = built.totalBeats / built.beatsPerBar;
+  let pow = 1;
+  while (pow < bars - 1e-9) pow *= 2;
   return {
     ...built,
+    totalBeats: pow * built.beatsPerBar,
     family: f.id,
     seed,
     bpm,
@@ -103,7 +108,8 @@ export function retempo(f: Family, p: unknown, bpm: number, seed: number): Exerc
 /** How many times to repeat a pattern in one run: up to maxReps, keeping a run around 30 seconds. */
 export function autoReps(ex: Exercise, maxReps = 4, maxSeconds = 30): number {
   const secs = (ex.totalBeats * 60) / ex.bpm;
-  return Math.max(1, Math.min(maxReps, Math.floor(maxSeconds / Math.max(1, secs))));
+  const n = Math.max(1, Math.min(maxReps, Math.floor(maxSeconds / Math.max(1, secs))));
+  return n >= 4 ? 4 : n >= 2 ? 2 : 1; // 1×, 2× or 4×, never 3×
 }
 
 /** Repeat the exercise n times back to back (events, chord slots and labels). */

@@ -271,6 +271,18 @@ function repeated(it: Item) {
   return withRepeats(base, settings.reps === 'auto' ? autoReps(base, max) : Math.min(settings.reps, max));
 }
 
+/** Extra length a note gets from tied continuations in the following bars. */
+function tiedLength(events: Exercise['events'], e: Exercise['events'][number]): number {
+  let extra = 0;
+  let end = e.beat + e.dur;
+  for (;;) {
+    const next = events.find((x) => x.tied && x.midi === e.midi && x.hand === e.hand && Math.abs(x.beat - end) < 1e-6);
+    if (!next) return extra;
+    extra += next.dur;
+    end += next.dur;
+  }
+}
+
 /** SVG element for an event (or chord slot) index; repeats map onto the one drawn pass. */
 function elOf(i: number): Element | undefined {
   if (!cur?.rendered) return undefined;
@@ -440,7 +452,8 @@ function listen() {
       play(root, 70, s.beat, s.dur);
       for (const pc of s.required) play(60 + pc, 70, s.beat, s.dur);
     }
-  } else for (const e of ex.events.slice(0, ex.baseEvents || undefined)) play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
+  } else for (const e of ex.events.slice(0, ex.baseEvents || undefined).filter((x) => !x.tied).map((x) => ({ ...x, dur: x.dur + tiedLength(ex.events, x) })))
+    play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
   mode = 'listen';
   syncButtons();
   const tick = () => {
@@ -473,6 +486,7 @@ function startTry() {
   else {
     const map = new Map<number, WaitGroup>();
     ex.events.slice(0, ex.baseEvents || undefined).forEach((e, i) => {
+      if (e.tied) return;
       const k = Math.round(e.beat * 1000);
       const g = map.get(k) ?? { idx: [], midis: new Set<number>(), pcs: null, beat: e.beat };
       g.idx.push(i);

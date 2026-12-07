@@ -51,6 +51,21 @@ export class Seq {
     for (const p of pitches) this.add(hand, p, beat, dur, opts);
   }
 
+  /** A chord that may cross barlines: split at each barline into tied continuations. */
+  chordLong(hand: Hand, pitches: Pitch[], beat: number, dur: number, beatsPerBar: number, opts: Partial<NoteEvent> = {}) {
+    let b = beat;
+    let left = dur;
+    let first = true;
+    while (left > 1e-6) {
+      const barEnd = (Math.floor(b / beatsPerBar + 1e-6) + 1) * beatsPerBar;
+      const d = Math.min(left, barEnd - b);
+      for (const p of pitches) this.add(hand, p, b, d, first ? opts : { ...opts, tied: true, accent: false, art: 'normal', finger: undefined });
+      b += d;
+      left -= d;
+      first = false;
+    }
+  }
+
   newTuplet(n: number, span: number) {
     return { id: this.tupletId++, n, span };
   }

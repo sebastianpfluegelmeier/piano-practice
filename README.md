@@ -15,6 +15,8 @@ scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 
 
 ## Runs
 
+Every exercise is 1, 2, 4, 8 or 16 bars long; repetitions are 1×, 2× or 4×. Chord sequences that don't fill the bars evenly hold their last chords longer (tied across the barline).
+
 Each run repeats short patterns back to back (up to 4×, about 30 seconds per run); exercises that already repeat a figure internally (trills, thumb-under, rotation, independence, slurs, thirds, ricochet) are played once. Each exercise is time-boxed to about 2 minutes in total (Settings → Time per exercise); if it isn't mastered by then it comes back tomorrow. The score shows one pass with repeat signs. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
 
 ## What comes next

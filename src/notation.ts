@@ -80,6 +80,10 @@ interface Built {
   tuplets: Tuplet[];
   ties: [StaveNote, StaveNote][];
   owners: { note: StaveNote; idx: number[]; beat: number }[];
+  /** First note of the bar when it continues a tie from the previous bar. */
+  tiedIn?: StaveNote;
+  /** Last sounding note of the bar (for ties into the next bar). */
+  lastNote?: StaveNote;
 }
 
 function buildVoice(
@@ -162,7 +166,9 @@ function buildVoice(
     k++;
   }
   pad(cur, m1);
-  return { notes, beamable, tuplets, ties, owners };
+  const sounding = notes.filter((n): n is StaveNote => n instanceof StaveNote && !n.isRest());
+  const firstGroupTied = groups.length > 0 && groups[0].evs.every((e) => e.tied) && Math.abs(groups[0].beat - m0) < EPS;
+  return { notes, beamable, tuplets, ties, owners, tiedIn: firstGroupTied ? sounding[0] : undefined, lastNote: sounding[sounding.length - 1] };
 }
 
 const diatonic = (e: NoteEvent) => e.pitch.octave * 7 + e.pitch.letter;
@@ -239,6 +245,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   const laneGroups = (list: typeof R, voice: 0 | 1, m0: number, m1: number) =>
     groupsOf(list.filter((x) => x.e.voice === voice && x.e.beat >= m0 - EPS && x.e.beat < m1 - EPS));
   const tupletNums: { x: number; y: number; text: string }[] = [];
+  const laneEnds = new Map<string, { note: StaveNote; sys: number }>();
   let repeatMark: { x: number; y: number } | null = null;
   const labelPos: { beat: number; x: number; y: number; text: string; roman?: string; ry: number; idx: number }[] = [];
 
@@ -279,7 +286,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       }
 
       const allVoices: Voice[] = [];
-      const perStave: { st: Stave; voices: Voice[]; built: Built[] }[] = [];
+      const perStave: { st: Stave; voices: Voice[]; built: Built[]; hand: Hand }[] = [];
       for (const h of hands) {
         const list = h === 'R' ? R : L;
         const clef = h === 'R' ? 'treble' : 'bass';
@@ -303,7 +310,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         } catch {
           /* fall back to no automatic accidentals */
         }
-        perStave.push({ st: staves[h]!, voices, built: builtList });
+        perStave.push({ st: staves[h]!, voices, built: builtList, hand: h });
         allVoices.push(...voices);
       }
       const fmt = new Formatter();
@@ -335,6 +342,20 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
             tupletNums.push({ x: (Math.min(...xs) + Math.max(...xs)) / 2 + 5, y: yy, text: (t as Tuplet & { _label?: string })._label ?? '3' });
           }
           b.ties.forEach(([a, c]) => new StaveTie({ firstNote: a, lastNote: c, firstIndexes: a.getKeys().map((_, i) => i), lastIndexes: c.getKeys().map((_, i) => i) }).setContext(ctx).draw());
+          // Ties across the barline from the previous bar of this lane.
+          const laneKey = `${ps.hand}${bi}`;
+          const prev = laneEnds.get(laneKey);
+          if (b.tiedIn && prev) {
+            const idx = b.tiedIn.getKeys().map((_, i) => i);
+            if (prev.sys === si) {
+              new StaveTie({ firstNote: prev.note, lastNote: b.tiedIn, firstIndexes: idx, lastIndexes: idx }).setContext(ctx).draw();
+            } else {
+              new StaveTie({ firstNote: prev.note, firstIndexes: idx, lastIndexes: idx }).setContext(ctx).draw();
+              new StaveTie({ lastNote: b.tiedIn, firstIndexes: idx, lastIndexes: idx }).setContext(ctx).draw();
+            }
+          }
+          if (b.lastNote) laneEnds.set(laneKey, { note: b.lastNote, sys: si });
+          else laneEnds.delete(laneKey);
           for (const o of b.owners) {
             const el = o.note.getSVGElement();
             if (el) for (const i of o.idx) els.set(i, el);

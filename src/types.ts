@@ -22,6 +22,8 @@ export interface NoteEvent {
   accent?: boolean;
   art?: Articulation;
   hold?: boolean; // key must stay down for the whole duration
+  /** Continuation of the previous note across a barline (tied): not struck again, not scored. */
+  tied?: boolean;
   finger?: number;
   /** Tuplet group: notes sharing `id` are rendered as one tuplet of `n` notes over `span` beats. */
   tuplet?: { id: number; n: number; span: number };

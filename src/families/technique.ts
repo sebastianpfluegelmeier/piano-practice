@@ -241,7 +241,9 @@ export const thumbUnder: Family<ThumbP> = {
     for (let i = 0; i <= k; i++) cycle.push({ d: i, f: i < k ? i + 1 : 1 });
     for (let j = k - 1; j >= 1; j--) cycle.push({ d: j, f: j + 1 });
     const L = cycle.length;
-    const reps = { 4: 8, 6: 8, 8: 4, 10: 8 }[L] ?? 4;
+    // Fill 2 bars (fingers 2-3) or 4 bars (4-5); the final note takes what is left of the last bar.
+    const total = (k <= 3 ? 2 : 4) * BPB;
+    const reps = Math.floor((total - 1) / (L * 0.25));
     const seq = new Seq();
     const d = 0.25;
     let i = 0;
@@ -253,8 +255,8 @@ export const thumbUnder: Family<ThumbP> = {
       }
     }
     const last = i * d;
-    if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', 0, 4), last, BPB, { finger: 1 });
-    if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', 0, 3), last, BPB, { finger: 1 });
+    if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', 0, 4), last, total - last, { finger: 1 });
+    if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', 0, 3), last, total - last, { finger: 1 });
     return {
       title: `Thumb under finger ${k}`,
       subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · fingers ${Array.from({ length: k }, (_, x) => x + 1).join('-')}-1`,
@@ -262,7 +264,7 @@ export const thumbUnder: Family<ThumbP> = {
       params: { k, hands: p.hands },
       key: p.key,
       beatsPerBar: BPB,
-      totalBeats: last + BPB,
+      totalBeats: total,
       events: seq.events,
       dynamics: 'even',
     };
@@ -288,8 +290,9 @@ export const thirds: Family<ThirdsP> = {
   build(p) {
     const seq = new Seq();
     const steps: number[] = [];
-    for (let g = 0; g <= 4; g++) for (let x = 0; x < 4; x++) steps.push(g + x);
-    for (let g = 4; g >= 0; g--) for (let x = 3; x >= 0; x--) steps.push(g + x);
+    // 7 groups of four (up to the octave and back) + a final third: exactly 4 bars.
+    for (let g = 0; g <= 3; g++) for (let x = 0; x < 4; x++) steps.push(g + x);
+    for (let g = 3; g >= 1; g--) for (let x = 3; x >= 0; x--) steps.push(g + x);
     steps.push(0);
     const d = 0.5;
     const end = endBeat((steps.length - 1) * d);
@@ -338,7 +341,7 @@ export const ricochet: Family<RicochetP> = {
   maxReps: 1,
   build(p) {
     const seq = new Seq();
-    const steps = [0, 1, 2, 3, 4, 3, 2, 1, 0];
+    const steps = [0, 1, 2, 3, 3, 2, 1, 0]; // 8 bars
     steps.forEach((s, bar) => {
       const b0 = bar * BPB;
       const onsets: { beat: number; dur: number; tup?: boolean }[] = [];
@@ -445,9 +448,11 @@ export const trill: Family<TrillP> = {
   maxReps: 1,
   build(p) {
     const seq = new Seq();
-    const steps = [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 0];
     const burstBeats = p.burst === 8 ? 2 : 1;
     const per = burstBeats + 1;
+    // Always 8 bars: the last stop is held to the end.
+    const steps = p.burst === 8 ? [0, 1, 2, 3, 4, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 0];
+    const total = 8 * BPB;
     const fR = [p.pair, p.pair + 1];
     const fL = [6 - p.pair, 5 - p.pair];
     steps.forEach((s, i) => {
@@ -462,10 +467,10 @@ export const trill: Family<TrillP> = {
         if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', dg, 4), beat, dd, { finger: fR[x % 2], tuplet: tupR });
         if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', dg, 3), beat, dd, { finger: fL[x % 2], tuplet: tupL });
       }
-      if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', low, 4), b0 + burstBeats, 1, { finger: fR[0] });
-      if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', low, 3), b0 + burstBeats, 1, { finger: fL[0] });
+      const stop = i === steps.length - 1 ? total - (b0 + burstBeats) : 1;
+      if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', low, 4), b0 + burstBeats, stop, { finger: fR[0] });
+      if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', low, 3), b0 + burstBeats, stop, { finger: fL[0] });
     });
-    const total = Math.ceil((steps.length * per) / BPB) * BPB;
     return {
       title: `Trill fingers ${fR.join('-')}`,
       subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)}${p.hands === 'parallel' ? ` (LH ${fL.join('-')})` : ''} · bursts of ${p.burst}`,
@@ -508,7 +513,7 @@ export const rotation: Family<RotP> = {
     for (let i = 0; i + p.interval <= 4; i++) pairs.push([i, i + p.interval]);
     for (let i = 4; i - p.interval >= 0; i--) pairs.push([i, i - p.interval]);
     const once = [...pairs];
-    while (pairs.length < 8) pairs.push(...once);
+    while (pairs.length + once.length <= 8) pairs.push(...once);
     pairs.forEach(([h, r], i) => {
       const b0 = i * 2;
       for (const [hand, oct] of [['R', 4], ['L', 3]] as const) {
@@ -520,7 +525,15 @@ export const rotation: Family<RotP> = {
         for (let x = 1; x <= 3; x++) seq.add(hand, deg(p.key, 'major', r, oct), b0 + x * 0.5, 0.5, { finger: fr });
       }
     });
-    const total = Math.ceil((pairs.length * 2) / BPB) * BPB;
+    // Pad to 2, 4 or 8 bars with a held tonic.
+    const used = pairs.length * 2;
+    let bars = 1;
+    while (bars * BPB < used) bars *= 2;
+    const total = bars * BPB;
+    if (total - used >= 1) {
+      if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', 0, 4), used, total - used, { finger: 1 });
+      if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', 0, 3), used, total - used, { finger: 5 });
+    }
     return {
       title: 'Wrist rotation',
       subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · ${['', 'seconds', 'thirds', 'fourths', 'fifths'][p.interval]}`,
@@ -559,7 +572,9 @@ export const independence: Family<IndP> = {
     const seq = new Seq();
     const n = p.rhythm === 16 ? 15 : 7;
     const d = p.rhythm === 16 ? 0.25 : 0.5;
-    for (let f = 0; f < 5; f++) {
+    // Hold each finger in turn, up and back down: 8 bars.
+    const order = [0, 1, 2, 3, 4, 3, 2, 1];
+    order.forEach((f, bar) => {
       const others = [0, 1, 2, 3, 4].filter((x) => x !== f);
       const zig: number[] = [];
       let idx = 0;
@@ -569,7 +584,7 @@ export const independence: Family<IndP> = {
         if (idx + dir > 3 || idx + dir < 0) dir = -dir;
         idx += dir;
       }
-      const b0 = f * BPB;
+      const b0 = bar * BPB;
       for (const [hand, oct] of [['R', 4], ['L', 3]] as const) {
         if (hand === 'R' && p.hands === 'L') continue;
         if (hand === 'L' && p.hands === 'R') continue;
@@ -577,7 +592,7 @@ export const independence: Family<IndP> = {
         seq.add(hand, deg(p.key, 'major', f, oct), b0, BPB, { voice: 1, hold: true, finger: fing(f) });
         zig.forEach((dd, x) => seq.add(hand, deg(p.key, 'major', dd, oct), b0 + (x + 1) * d, d, { finger: fing(dd) }));
       }
-    }
+    });
     return {
       title: 'Finger independence',
       subtitle: `${keyLabel(p.key)} five-finger position · ${handsLabel(p.hands)} · ${p.rhythm === 16 ? 'sixteenths' : 'eighths'}`,
@@ -585,7 +600,7 @@ export const independence: Family<IndP> = {
       params: { rhythm: p.rhythm, hands: p.hands },
       key: p.key,
       beatsPerBar: BPB,
-      totalBeats: 5 * BPB,
+      totalBeats: 8 * BPB,
       events: seq.events,
       dynamics: 'even',
     };
