@@ -52,11 +52,14 @@ describe('curriculum', () => {
     lib.session.block = planBlock(lib, skill, unlockedFamilies(lib, false), makeRng(4));
     const item = currentItem(lib, skill, makeRng(5), 7)!;
     const bpm0 = item.bpm;
+    const s0 = applyRun(item, exerciseOf(item), sc(50, 70), 80);
+    expect(s0.outcome).toBe('hold');
+    expect(item.bpm).toBe(bpm0);
     const s1 = applyRun(item, exerciseOf(item), sc(50, 70), 80);
     expect(s1.outcome).toBe('slower');
     expect(item.bpm).toBeLessThan(bpm0);
     let last = s1;
-    for (let i = 1; i < MAX_ATTEMPTS; i++) last = applyRun(item, exerciseOf(item), sc(50, 70), 80);
+    for (let i = 2; i < MAX_ATTEMPTS; i++) last = applyRun(item, exerciseOf(item), sc(50, 70), 80);
     expect(last.outcome).toBe('parked');
     expect(last.done).toBe(true);
   });
@@ -88,6 +91,24 @@ describe('curriculum', () => {
     expect(lapse.outcome).toBe('lapsed');
     expect(third.status).toBe('learning');
     expect(lapse.done).toBe(false);
+  });
+
+  it('keeps the tempo for OK runs and only speeds up on clean ones', () => {
+    const lib = fresh();
+    const skill = emptySkill();
+    lib.session.block = planBlock(lib, skill, unlockedFamilies(lib, false), makeRng(20));
+    const item = currentItem(lib, skill, makeRng(21), 22)!;
+    const bpm0 = item.bpm;
+    expect(applyRun(item, exerciseOf(item), sc(82), 80).outcome).toBe('stay');
+    expect(applyRun(item, exerciseOf(item), sc(72), 80).outcome).toBe('stay');
+    expect(item.bpm).toBe(bpm0);
+    // a rough run, then an OK one: no slow-down (rough runs must be consecutive)
+    expect(applyRun(item, exerciseOf(item), sc(55), 80).outcome).toBe('hold');
+    expect(applyRun(item, exerciseOf(item), sc(75), 80).outcome).toBe('stay');
+    expect(applyRun(item, exerciseOf(item), sc(55), 80).outcome).toBe('hold');
+    expect(item.bpm).toBe(bpm0);
+    expect(applyRun(item, exerciseOf(item), sc(93), 80).outcome).toBe('faster');
+    expect(item.bpm).toBeGreaterThan(bpm0);
   });
 
   it('unlocks one family per three masteries', () => {

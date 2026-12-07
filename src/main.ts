@@ -622,9 +622,9 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
   notes.push(`<li>Notes: <b>${s.matched}</b> hit · <b>${s.missed}</b> missed · <b>${s.extra}</b> extra</li>`);
   const delta = after - before;
   const passed = s.passed;
-  const good = ['mastered', 'clean', 'faster', 'reviewed'].includes(step.outcome);
+  const good = ['mastered', 'clean', 'faster', 'reviewed', 'stay'].includes(step.outcome);
   const verdict: Record<Step['outcome'], string> = {
-    mastered: 'Mastered', clean: `Clean ${item?.streak ?? 1}/${CLEAN_NEEDED}`, faster: 'Tempo up', stay: 'Passed', slower: 'Slower', parked: 'Tomorrow', reviewed: 'Review passed', lapsed: 'Relearn',
+    mastered: 'Mastered', clean: `Clean ${item?.streak ?? 1}/${CLEAN_NEEDED}`, faster: 'Tempo up', stay: 'Same tempo', hold: 'One more', slower: 'Slower', parked: 'Tomorrow', reviewed: 'Review passed', lapsed: 'Relearn',
   };
   const el = $('#results');
   el.hidden = false;

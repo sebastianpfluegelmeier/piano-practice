@@ -15,7 +15,11 @@ export const UNLOCK_EVERY = 3;
 export const BLOCK_SIZE = 3;
 export const CLEAN_SCORE = 90;
 export const CLEAN_NEEDED = 2;
-export const MAX_ATTEMPTS = 8;
+export const MAX_ATTEMPTS = 10;
+/** Runs scoring at least this much (and below clean) keep the current tempo. */
+export const STAY_SCORE = 70;
+/** Rough runs in a row before the tempo goes down. */
+export const ROUGH_TO_SLOW = 2;
 export const START_TEMPO = 0.85;
 /** Most difficulty tempo may contribute (≈ 1.4× the family's reference speed). */
 export const MAX_TEMPO_PART = 0.8;
@@ -37,6 +41,7 @@ export interface Item {
   streak: number; // clean passes in a row at target tempo
   attempts: number; // runs in the current learning phase
   bestScore: number;
+  rough?: number; // rough runs in a row at the current tempo
   createdAt: number;
   masteredAt?: number;
   dueAt?: number; // next review (mastered) or retry (parked)
@@ -199,8 +204,9 @@ export type Outcome =
   | 'mastered' // second clean pass at target tempo
   | 'clean' // first clean pass at target tempo
   | 'faster' // passed below target, tempo goes up
-  | 'stay' // passed at target, but not clean
-  | 'slower' // failed, tempo goes down
+  | 'stay' // OK run: same tempo
+  | 'hold' // first rough run: one more try before slowing down
+  | 'slower' // rough twice in a row, tempo goes down
   | 'parked' // too many attempts, comes back tomorrow
   | 'reviewed' // review passed, next review later
   | 'lapsed'; // review failed, back to learning
@@ -219,7 +225,8 @@ export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold:
   const fam = familyById(item.family);
   const atTarget = ex.bpm >= item.targetBpm;
   const clean = sc.overall >= CLEAN_SCORE && sc.notes >= 90;
-  const passed = sc.overall >= passThreshold && sc.notes >= 90;
+  // The "stay" band follows the pass mark from Settings (80 → runs from 70 keep the tempo).
+  const stayScore = Math.min(STAY_SCORE, passThreshold - 10);
   item.bestScore = Math.max(item.bestScore, sc.overall);
 
   if (item.reviewing) {
@@ -255,17 +262,32 @@ export function applyRun(item: Item, ex: Exercise, sc: RunScores, passThreshold:
       return { outcome: 'mastered', done: true, ratingOutcome: effort, message: 'Mastered: two clean runs at full tempo. It comes back for review tomorrow.' };
     }
     step = { outcome: 'clean', done: false, ratingOutcome: null, message: `Clean at full tempo (${item.streak}/${CLEAN_NEEDED}). Once more.` };
-  } else if (passed && !atTarget) {
+  } else if (clean) {
+    // Clean below full tempo: step up.
     item.streak = 0;
+    item.rough = 0;
     item.bpm = Math.min(item.targetBpm, Math.max(item.bpm + 2, Math.round((item.bpm * 1.05) / 2) * 2));
-    step = { outcome: 'faster', done: false, ratingOutcome: null, message: `Good. Tempo up to ${item.bpm}${item.bpm >= item.targetBpm ? ' (full tempo)' : ` of ${item.targetBpm}`}.` };
-  } else if (passed) {
+    step = { outcome: 'faster', done: false, ratingOutcome: null, message: `Clean. Tempo up to ${item.bpm}${item.bpm >= item.targetBpm ? ' (full tempo)' : ` of ${item.targetBpm}`}.` };
+  } else if (sc.overall >= stayScore && sc.notes >= 80) {
+    // Tolerance band: solid but not clean. Keep the tempo.
     item.streak = 0;
-    step = { outcome: 'stay', done: false, ratingOutcome: null, message: `Passed, but clean means ${CLEAN_SCORE}+. Same tempo again.` };
+    item.rough = 0;
+    step = {
+      outcome: 'stay',
+      done: false,
+      ratingOutcome: null,
+      message: `Solid. Staying at ${item.bpm} BPM; a clean run (${CLEAN_SCORE}+) ${atTarget ? 'counts toward mastering it' : 'moves the tempo up'}.`,
+    };
   } else {
     item.streak = 0;
-    item.bpm = Math.max(fam.tempo.min, Math.min(item.bpm - 2, Math.round((item.bpm * 0.95) / 2) * 2));
-    step = { outcome: 'slower', done: false, ratingOutcome: null, message: `Not yet. A bit slower: ${item.bpm} BPM.` };
+    item.rough = (item.rough ?? 0) + 1;
+    if (item.rough >= ROUGH_TO_SLOW && item.bpm > fam.tempo.min) {
+      item.rough = 0;
+      item.bpm = Math.max(fam.tempo.min, Math.min(item.bpm - 2, Math.round((item.bpm * 0.95) / 2) * 2));
+      step = { outcome: 'slower', done: false, ratingOutcome: null, message: `Two rough runs in a row. A bit slower: ${item.bpm} BPM.` };
+    } else {
+      step = { outcome: 'hold', done: false, ratingOutcome: null, message: `That one was rough. One more at ${item.bpm} BPM before slowing down.` };
+    }
   }
   if (item.attempts >= MAX_ATTEMPTS) {
     item.parked = true;
