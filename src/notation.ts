@@ -10,7 +10,7 @@ export interface Rendered {
   /** SVG elements for each event index (or slot index in free-voicing mode). */
   els: Map<number, Element>;
   /** Cursor anchors: x position and system for each distinct onset beat. */
-  anchors: { beat: number; x: number; sys: number }[];
+  anchors: { beat: number; x: number; sys: number; k?: number }[];
   systems: { top: number; height: number; startBeat: number; endBeat: number }[];
   svg: SVGSVGElement;
 }
@@ -338,18 +338,20 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
           for (const o of b.owners) {
             const el = o.note.getSVGElement();
             if (el) for (const i of o.idx) els.set(i, el);
-            anchors.push({ beat: o.beat, x: o.note.getAbsoluteX(), sys: si });
+            anchors.push({ beat: o.beat, x: o.note.getAbsoluteX(), sys: si, k: 2 });
           }
         });
       }
       // Chord labels in this measure.
       for (const [li, l] of (ex.labels ?? []).entries()) {
         if (l.beat < m0 - EPS || l.beat >= m1 - EPS) continue;
-        const a = anchors.filter((an) => an.sys === si && Math.abs(an.beat - l.beat) < EPS);
+        const a = anchors.filter((an) => an.sys === si && an.k === 2 && Math.abs(an.beat - l.beat) < EPS);
         const lx = a.length ? Math.min(...a.map((q) => q.x)) : startX + ((l.beat - m0) / bpb) * (x + w - startX - 10);
-        if (!a.length) anchors.push({ beat: l.beat, x: lx, sys: si });
+        if (!a.length) anchors.push({ beat: l.beat, x: lx, sys: si, k: 2 });
         labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: si * sysH + sysH - 10, idx: li });
       }
+      // Bar edges, so the cursor keeps moving through rests and up to the barline.
+      anchors.push({ beat: m0, x: startX - 6, sys: si, k: 1 }, { beat: m1, x: x + w - 4, sys: si, k: 0 });
       if (m === bars - 1 && reps > 1) repeatMark = { x: x + w - 4, y: si * sysH + 14 };
       x += w;
     });
@@ -393,6 +395,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
     t.textContent = tn.text;
     svg.appendChild(t);
   }
-  anchors.sort((a, b) => a.beat - b.beat);
+  // Same beat: end of the previous bar first, then the bar start, then notes.
+  anchors.sort((a, b) => a.beat - b.beat || (a.k ?? 2) - (b.k ?? 2));
   return { els, anchors, systems: sysInfo, svg };
 }
