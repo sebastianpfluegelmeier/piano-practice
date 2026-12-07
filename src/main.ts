@@ -6,7 +6,7 @@ import { renderScore, loadNotationFonts, type Rendered } from './notation';
 import { guideHtml } from './guides';
 import { FAMILIES, familyById, autoReps, withRepeats } from './engine';
 import type { Family } from './families/common';
-import { scoreRun, type ScoreOutput } from './scoring';
+import { scoreRun, MISTAKE_WEIGHT, type ScoreOutput } from './scoring';
 import { noteRun, applyOutcome, ratingOf, type SkillState } from './skill';
 import {
   type Library, type Item, type Step, available, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
@@ -722,7 +722,7 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
   if (s.syncMs !== null) notes.push(`<li>Hands together: <b>${s.syncMs} ms</b> apart on shared beats</li>`);
   if (s.velocityCv !== null) notes.push(`<li>Velocity spread: <b>${Math.round(s.velocityCv * 100)} %</b>${cur?.ex.dynamics === 'shape' ? ' within each dynamic level' : ''}</li>`);
   const units = s.matched + s.missed;
-  const perMistake = units ? Math.min(100, Math.round(300 / units)) : 0;
+  const perMistake = units ? Math.min(100, Math.round((MISTAKE_WEIGHT * 100) / units)) : 0;
   notes.unshift(
     s.missed + s.extra === 0
       ? `<li>No wrong, extra or missed notes (${s.matched} played).</li>`
@@ -1135,7 +1135,7 @@ function renderTimingDiag() {
           err <= 10
             ? `In the app, notes are timed to within about ±${Math.max(2, err)} ms.`
             : `In the app, note times can be off by up to about ${err} ms.`
-        } Before that, the cable adds about 1 ms over USB; Bluetooth MIDI can add up to about 15 ms of jitter on iPad. Timing windows are ±30–80 ms and normal human variation is 10–30 ms, so with USB the timing score reflects your playing; over Bluetooth, differences of a few points can be noise.`;
+        } Before that, the cable adds about 1 ms over USB; Bluetooth MIDI can add up to about 15 ms of jitter on iPad. Timing tolerances are 25–60 ms and normal human variation is 10–30 ms, so with USB the timing score reflects your playing; over Bluetooth, differences of a few points can be noise.`;
   el.innerHTML = `<div class="scroll"><table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${esc(v)}</td></tr>`).join('')}</tbody></table></div><p class="feedback">${esc(verdict)}</p>`;
 }
 

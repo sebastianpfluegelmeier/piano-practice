@@ -51,7 +51,7 @@ function pearson(a: number[], b: number[]): number | null {
  */
 export function accuracy(missed: number, extra: number, expected: number): number {
   if (!expected) return 0;
-  return 100 * clamp(1 - (3 * (missed + extra)) / expected, 0, 1);
+  return 100 * clamp(1 - (MISTAKE_WEIGHT * (missed + extra)) / expected, 0, 1);
 }
 
 /**
@@ -64,8 +64,11 @@ function combine(notes: number, quality: [number | null, number][]): number {
   return (q * notes) / 100;
 }
 
-/** Score from velocity coefficient of variation: ≤0.08 → 100, ≥0.30 → 0. */
-const evenScore = (c: number) => 100 * clamp((0.3 - c) / 0.22, 0, 1);
+/** How much each mistake counts relative to the error rate. */
+export const MISTAKE_WEIGHT = 3;
+
+/** Score from velocity coefficient of variation: ≤0.14 → 100, 0.27 → 50, ≥0.40 → 0. */
+const evenScore = (c: number) => 100 * clamp((0.4 - c) / 0.26, 0, 1);
 
 /**
  * Score a run. `played` times are in ms relative to beat 0 of the exercise, already latency-corrected.
@@ -82,7 +85,8 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   const onsets = [...new Set(evs.map((x) => Math.round(x.t)))].sort((a, b) => a - b);
   const gaps = onsets.slice(1).map((t, i) => t - onsets[i]).filter((g) => g > 5);
   const sub = gaps.length ? median(gaps) : beatMs;
-  const tol = clamp(0.25 * sub, 30, 80);
+  // Timing tolerance: a fifth of the note spacing, 25–60 ms.
+  const tol = clamp(0.2 * sub, 25, 60);
 
   // Matching window per event: half the distance to the nearest other event of the same pitch.
   const byMidi = new Map<number, number[]>();
@@ -156,7 +160,8 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   // Timing.
   const errs = results.filter((r) => r.errMs !== null).map((r) => r.errMs!);
   const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
-  let timing = meanAbs === null ? null : 100 * clamp((2 * tol - meanAbs) / (1.7 * tol), 0, 1);
+  // 100 while the average deviation is within 0.3 × tolerance, 0 at 1.6 × tolerance.
+  let timing = meanAbs === null ? null : 100 * clamp((1.6 * tol - meanAbs) / (1.3 * tol), 0, 1);
 
   // Hand sync on shared onsets.
   const groups = new Map<number, { R: number[]; L: number[] }>();
@@ -169,7 +174,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   }
   const syncs = [...groups.values()].filter((g) => g.R.length && g.L.length).map((g) => Math.abs(mean(g.R) - mean(g.L)));
   const syncMs = syncs.length >= 3 ? mean(syncs) : null;
-  if (timing !== null && syncMs !== null) timing = 0.8 * timing + 0.2 * 100 * clamp((60 - syncMs) / 45, 0, 1);
+  if (timing !== null && syncMs !== null) timing = 0.8 * timing + 0.2 * 100 * clamp((45 - syncMs) / 35, 0, 1);
 
   // Dynamics.
   let dynamics: number | null = null;
@@ -181,7 +186,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
     if (items.length < 4) continue;
     if (ex.dynamics === 'shape') {
       const r = pearson(items.map((x) => x.e.level ?? 1), items.map((x) => x.v));
-      if (r !== null) shapeParts.push(100 * clamp(r / 0.8, 0, 1));
+      if (r !== null) shapeParts.push(100 * clamp(r / 0.6, 0, 1));
       const byLevel = new Map<number, number[]>();
       for (const x of items) {
         const k = Math.round((x.e.level ?? 1) * 10);
@@ -243,7 +248,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   }
   const articulation = artN >= 3 ? (100 * artOk) / artN : null;
 
-  const overall = combine(notes, [[timing, 0.55], [dynamics, 0.3], [articulation, 0.15]]);
+  const overall = combine(notes, [[timing, 0.65], [dynamics, 0.2], [articulation, 0.15]]);
 
   const points: TimingPoint[] = results
     .map((r) => ({ beat: ex.events[r.eventIndex].beat, hand: ex.events[r.eventIndex].hand, errMs: r.errMs, vel: r.vel, status: r.status }))
@@ -300,12 +305,12 @@ function scoreSlots(ex: Exercise, played: PlayedNote[], passThreshold: number): 
     points.push({ beat: s.beat, hand: 'R', errMs: err, vel: v, status });
   });
   // Each chord counts as one unit: a chord that is not fully right is a mistake.
-  const notes = 100 * clamp(1 - 3 * (1 - mean(slotScores)), 0, 1);
+  const notes = 100 * clamp(1 - MISTAKE_WEIGHT * (1 - mean(slotScores)), 0, 1);
   const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
-  const timing = meanAbs === null ? null : 100 * clamp((200 - meanAbs) / 170, 0, 1);
+  const timing = meanAbs === null ? null : 100 * clamp((150 - meanAbs) / 120, 0, 1);
   const c = cv(vels);
   const dynamics = c === null ? null : evenScore(c);
-  const overall = combine(notes, [[timing, 0.6], [dynamics, 0.4]]);
+  const overall = combine(notes, [[timing, 0.75], [dynamics, 0.25]]);
   const matched = results.filter((r) => r.status !== 'missed').length;
   return {
     scores: {
