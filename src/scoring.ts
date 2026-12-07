@@ -177,14 +177,16 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
           artN++;
           if (p.off - p.on <= Math.max(0.6 * durMs, 60)) artOk++;
         } else if (e.art === 'legato') {
-          // next onset in the same lane (skip chord-mates)
+          // Chords (e.g. thirds) count once: legato if at least one voice connects to the next chord.
+          if (k > 0 && Math.abs(l[k - 1].e.beat - e.beat) < 1e-6) continue;
           let n = k + 1;
           while (n < l.length && Math.abs(l[n].e.beat - e.beat) < 1e-6) n++;
           if (n >= l.length) continue;
           const q = match.get(l[n].i);
           if (!q) continue;
+          const mates = l.filter((x) => Math.abs(x.e.beat - e.beat) < 1e-6).map((x) => match.get(x.i)).filter((x): x is PlayedNote => !!x && x.off !== null);
           artN++;
-          if (p.off >= q.on - 30) artOk++;
+          if (mates.some((m) => m.off! >= q.on - 30)) artOk++;
         }
       }
     }

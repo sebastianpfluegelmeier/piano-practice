@@ -30,6 +30,7 @@ const DURS: [number, string, number][] = [
   [0.375, '16', 1], [0.25, '16', 0], [0.125, '32', 0],
 ];
 const EPS = 1e-4;
+let showFingers = true;
 
 function split(beats: number): [string, number][] {
   const out: [string, number][] = [];
@@ -109,7 +110,7 @@ function buildVoice(
     const e0 = g.evs[0];
     if (e0.art === 'staccato') sn.addModifier(new Articulation('a.').setPosition(voice === 1 ? 4 : 3), 0);
     if (e0.accent) sn.addModifier(new Articulation('a>').setPosition(voice === 1 ? 4 : 3), 0);
-    if (e0.finger && g.evs.length === 1) {
+    if (showFingers && e0.finger && g.evs.length === 1) {
       const a = new Annotation(String(e0.finger));
       a.setFont('Academico', 11);
       a.setVerticalJustification(hand === 'R' && voice === 0 ? 'top' : 'bottom');
@@ -166,7 +167,8 @@ function buildVoice(
 
 const diatonic = (e: NoteEvent) => e.pitch.octave * 7 + e.pitch.letter;
 
-export function renderScore(container: HTMLElement, ex: Exercise, width: number): Rendered {
+export function renderScore(container: HTMLElement, ex: Exercise, width: number, opts: { fingers?: boolean } = {}): Rendered {
+  showFingers = opts.fingers ?? true;
   container.innerHTML = '';
   const bpb = ex.beatsPerBar;
   const bars = Math.round(ex.totalBeats / bpb);

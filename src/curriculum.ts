@@ -376,7 +376,8 @@ export function advance(lib: Library, skill: SkillState, fams: FamilyId[], rng: 
 /** Ensure there is a usable block (e.g. after settings changed). */
 export function ensureBlock(lib: Library, skill: SkillState, fams: FamilyId[], rng: Rng) {
   const b = lib.session.block;
-  if (!b || !fams.includes(b.family) || b.index >= b.slots.length) {
+  // A block in a locked family is allowed when the user picked it from Progress.
+  if (!b || b.index >= b.slots.length) {
     lib.session.block = planBlock(lib, skill, fams, rng);
   }
 }

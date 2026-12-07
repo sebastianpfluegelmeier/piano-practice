@@ -1,0 +1,365 @@
+// "How to play" guides: technique explanations, the fingering for this exact exercise, and figures.
+import type { Exercise, FamilyId, Hand } from './types';
+import { scaleTable } from './fingering';
+import { arpFinger, arp7Finger } from './fingering';
+import { keyboardFigure, fingerNumbersFigure, type Mark, type Arc } from './diagrams';
+import { scaleDegree, midiOf, pitchName, addInterval, type IntervalName } from './theory';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const ul = (items: string[]) => `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
+const sec = (title: string, body: string) => `<section class="g-sec"><h3>${esc(title)}</h3>${body}</section>`;
+
+export interface GuideHtml {
+  html: string;
+}
+
+const BASICS = ul([
+  '<b>Finger numbers:</b> thumb = 1, index = 2, middle = 3, ring = 4, little finger = 5, in both hands. The small numbers above or below the notes are these fingers.',
+  '<b>Sitting:</b> bench high enough that your forearms are level with the keys; sit on the front half, far enough back that your elbows are slightly in front of your body.',
+  '<b>Hand shape:</b> fingers gently curved as if holding a ball; play on the fingertips, the thumb on its outer corner. The wrist stays roughly level with the hand, not dropped below the keys.',
+  '<b>Relaxed weight:</b> a key needs very little force; let the weight of the arm do the work and release after each note. Tension is the main reason for uneven tone and fatigue.',
+]);
+
+// ---------------------------------------------------------------- per-family text
+
+const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; practise: string[] }> = {
+  scale: {
+    what: 'Scales train the thumb crossing, evenness and the standard fingering patterns that recur in most music.',
+    how: [
+      'A scale has 7 notes but a hand has 5 fingers, so the hand plays the scale in two groups: fingers 1-2-3 and 1-2-3-4. Between the groups the hand moves to a new position.',
+      '<b>Right hand going up:</b> after 3 (or 4) the thumb passes <i>under</i> the hand to the next note. <b>Going down:</b> the 3rd (or 4th) finger crosses <i>over</i> the thumb.',
+      '<b>Left hand is the mirror image:</b> going up, 3 or 4 crosses over the thumb; going down, the thumb passes under.',
+      'Start moving the thumb toward its next key as soon as the 2nd finger plays, so it is already waiting there. The elbow drifts slightly with the hand; the wrist does not twist or jump.',
+      'Anchor: the 4th finger is used <b>once per octave</b>. Knowing where the 4th goes in each key is the quickest way to remember the fingering.',
+      'In scales starting on black keys the thumb only ever plays white keys, which is why those fingerings start on 2, 3 or 4.',
+      'Contrary motion uses the same fingering in each hand, so the thumbs (and the 3rds) meet at the same time: a good self-check.',
+      'Russian pattern: two octaves up in parallel, then the hands split apart in contrary motion, come back to the middle, continue up, and mirror the whole thing on the way down. The fingering never changes; only the direction does.',
+    ],
+    mistakes: [
+      'An accent or a tiny gap every time the thumb plays (the "thumb bump"). Listen for it; the chart after a run shows it as spikes.',
+      'Turning the wrist or lifting the elbow to make room for the thumb.',
+      'Using finger 5 in the middle of a scale. 5 only appears at the top (RH) or bottom (LH) of the whole run.',
+    ],
+    practise: [
+      'Hands separately first. Say the finger numbers where the hand changes position until it is automatic.',
+      'Staccato: short bounce from the wrist, fingers close to the keys. Crescendo: add arm weight gradually, never by hitting harder with the fingers.',
+    ],
+  },
+  arpeggio: {
+    what: 'Arpeggios are broken chords over several octaves: the same thumb crossing as in scales, but over bigger distances.',
+    how: [
+      'Each octave is one hand position covering the chord: the hand is open, stretched across a third and a fourth.',
+      'The thumb travels further than in a scale. Let the forearm move sideways and carry the hand; the thumb only prepares the key, it should not stretch to reach it.',
+      'Rules behind the fingering: the thumb plays white keys (except in F♯ major and E♭ minor, which have none); finger 5 is only used for the very top note (RH) or the very bottom note (LH).',
+      'Groups of four: with a three-note chord the accent lands on a different note (and finger) each beat. It forces every finger, not just the thumb, to carry an accent.',
+    ],
+    mistakes: [
+      'Twisting the wrist sideways to get the thumb under. Move the whole forearm instead.',
+      'Accenting the thumb automatically. In groups of four the accent must follow the beat, not the thumb.',
+    ],
+    practise: [
+      'Play the chord as a block first (all notes at once) to feel the hand shape, then break it up.',
+      'Practise just the crossing: the last two notes of one octave and the first of the next, back and forth.',
+    ],
+  },
+  thumbUnder: {
+    what: 'This isolates the thumb movement that scales and arpeggios depend on.',
+    how: [
+      'The hand stays in place; only the thumb moves, from its base joint near the wrist, sliding under the palm to the next key.',
+      'The further the crossing (under 2, 3, 4, then 5), the more the thumb has to travel. Under 5 is an extreme stretch, so go slowly there.',
+      'Keep the wrist level and quiet. If the wrist rotates or lifts, the thumb is not doing the work.',
+      'Left hand: the thumb passes under on the way <i>down</i> (the notes in the score descend).',
+    ],
+    mistakes: ['Lifting the wrist or rolling the hand to make room.', 'An accent on the thumb note.'],
+    practise: ['Go as fast as stays even, then a little slower than that. Speed comes from relaxation, not effort.'],
+  },
+  thirds: {
+    what: 'Thirds train two fingers playing together with an even sound and a connected (legato) line.',
+    how: [
+      'Use the finger pairs 1-3, 2-4 and 3-5 (right hand: lower note first). Going up, play 1-3, 2-4, 3-5, then the hand shifts and starts again with 1-3.',
+      'A perfect legato in both voices is not possible at that shift. Keep at least the upper voice (RH) or lower voice (LH) connected; let the other one release.',
+      'Both notes of each third must sound exactly together. Drop them with the same impulse from the arm, not two separate finger strokes.',
+      'Left hand: the pairs mirror (lower note with 5, 4 or 3; upper note with 3, 2 or 1).',
+    ],
+    mistakes: ['One note of the pair arriving early ("spread").', 'Lifting both notes before the next third sounds.'],
+    practise: ['Play the thirds as single notes first (upper voice only, legato), then add the lower voice.'],
+  },
+  ricochet: {
+    what: 'Repeated notes and chords from the wrist: the motion behind fast repeated chords and octaves.',
+    how: [
+      'Hand frame fixed for the sixth: thumb on the lower note, 4 or 5 on the upper one (right hand; left hand 5/4 on the lower, thumb on the upper).',
+      'The impulse is a small, loose bounce from the wrist, like dribbling a ball. Fingers stay firm but don\'t push; the forearm stays relaxed.',
+      'For the fast middle notes, make the same bounce smaller and stay close to the keys.',
+    ],
+    mistakes: ['Playing the repetitions with the fingers.', 'Shoulders and upper arm tensing as the speed goes up.'],
+    practise: ['Shake the hand loose between repetitions. If the forearm burns, stop: that is tension, not training.'],
+  },
+  octaves: {
+    what: 'Octave scales build the wrist and forearm motion used for octave passages.',
+    how: [
+      'Thumb and 5th finger form a fixed frame (many pianists use 4 on black keys); the inner fingers stay relaxed and out of the way.',
+      'The wrist leads each octave with a small down-up motion; the forearm moves the frame along the keyboard.',
+      'Release the stretch between notes. Holding the hand open the whole time is what makes octaves tiring.',
+    ],
+    mistakes: ['Locking the hand open.', 'The lower or upper note sounding late.'],
+    practise: ['Slow, with a deliberate drop-and-release on each octave, then smaller motions as the tempo goes up.'],
+  },
+  trill: {
+    what: 'Trills train fast, even alternation between two fingers.',
+    how: [
+      'The fingers move from the knuckle joint and stay close to the keys; lift only as much as needed.',
+      'A slight rocking (rotation) of the forearm helps, especially with the weaker pairs 3-4 and 4-5.',
+      'Each burst ends on a held note: that stop is where the hand relaxes before moving to the next position.',
+      'Hands together (RH 1-2 with LH 5-4 etc.): both hands must strike exactly together; the app measures the gap.',
+    ],
+    mistakes: ['Pressing harder to go faster.', 'The two notes uneven in loudness (the stronger finger dominates).'],
+    practise: ['Short bursts at high speed with full relaxation work better than long slow trills.'],
+  },
+  rotation: {
+    what: 'Forearm rotation: turning the forearm like a door handle to play a note, instead of lifting the finger.',
+    how: [
+      'Hold the long note down. It is the pivot.',
+      'Play the repeated note by rotating the forearm toward it; the finger stays firm and almost still on the key surface.',
+      'Small motion, relaxed: the sound should be full but not harsh.',
+    ],
+    mistakes: ['Releasing the held note while rotating.', 'Lifting the finger instead of rotating.'],
+    practise: ['Exaggerate the rotation at first, then make it smaller until it is barely visible.'],
+  },
+  independence: {
+    what: 'Holding one finger down while the others play: needed constantly in polyphonic music (Bach and much more).',
+    how: [
+      'Press the held key just enough to keep it down. No more pressure than that, or the tension spreads to the other fingers.',
+      'The other four move from the knuckles, as independently as possible.',
+      'Holding 3 or 4 is the hardest because those fingers share tendons. Go slower there.',
+    ],
+    mistakes: ['The held key coming up (the app checks this).', 'The whole hand tensing.'],
+    practise: ['Very slow and relaxed. If it hurts, stop. This exercise is effective in small doses.'],
+  },
+  slurs: {
+    what: 'The two-note slur gesture: strong-weak, connected, then a lift. It appears everywhere in classical music.',
+    how: [
+      '<b>Drop:</b> let the arm weight fall into the first note, with the wrist dipping slightly.',
+      '<b>Roll:</b> the wrist rises as you move onto the second note, which comes out softer.',
+      '<b>Lift:</b> the second note ends short as the wrist comes up and off the key.',
+      'Down-up, one motion per slur. The first note is louder, the second softer and shorter.',
+    ],
+    mistakes: ['Both notes the same loudness.', 'A gap between the two notes (they should connect, then lift).'],
+    practise: ['Say "down-up" for each slur. The app scores the dynamic shape and the short second note.'],
+  },
+  chords: {
+    what: 'Reading and placing chord voicings quickly and accurately.',
+    how: [
+      'Look at the whole shape before you play: lowest note, top note, and the intervals between them.',
+      'Shape the hand in the air on the way to the chord, then land all fingers together.',
+      '<b>Right-hand triads:</b> root position 1-3-5, first inversion 1-2-5, second inversion 1-3-5. <b>Left hand:</b> root position 5-3-1, first inversion 5-3-1, second inversion 5-2-1.',
+      '<b>Four-note chords:</b> 1-2-3-5 when the widest gap is at the top, 1-2-4-5 when it is in the middle.',
+      '<b>Shell voicing:</b> left hand root + 3rd or root + 7th; the right hand adds the other guide tone and a colour note (9th or 13th).',
+      '<b>Rootless A/B voicings:</b> 3-5-7-9 (A) or 7-9-3-5 (B) above the bass. Alternating A and B makes the voices move by step.',
+      '<b>Drop-2:</b> a close four-note chord with the second voice from the top dropped an octave (here: into the left hand).',
+      'With "closest inversion" the app picks the voicing nearest the previous one: notice which notes stay and which move by a step.',
+    ],
+    mistakes: ['Notes arriving at different times (rolled chord).', 'Looking down at each finger instead of reading the shape.'],
+    practise: ['Name the chord, then play it, then say which tones are on top. Speed comes from recognising shapes.'],
+  },
+  progression: {
+    what: 'Chord progressions in context, from simple cadences to jazz substitutions.',
+    how: [
+      'Read the Roman numerals below the bass staff: they tell you each chord\'s function in the key.',
+      'Voice leading: keep common tones and move the other voices by the smallest step. The written voicings already do this; feel how little the hands move.',
+      'In ii–V–I the 7th of each chord falls a step to the 3rd of the next. Those guide tones are the backbone of jazz harmony.',
+      'Secondary dominants (V7/x), tritone subs (♭II7) and backdoor progressions (iv–♭VII7–I) all resolve into the chord that follows them; listen for that pull.',
+      'Free voicing: only symbols are shown. Include 3rd and 7th (and written tensions); root and 5th are optional.',
+      'Charleston comping: chord on beat 1 (long) and on the "and" of 2 (short, accented).',
+    ],
+    mistakes: ['Jumping the whole hand between chords instead of moving single voices.', 'Late chord changes. Look ahead while the current chord sounds.'],
+    practise: ['Play the bass line alone first, then the right hand alone, then together.'],
+  },
+  rhythm: {
+    what: 'Reading rhythms and keeping time, independent of pitches.',
+    how: [
+      'Count the subdivisions out loud: eighths "1 & 2 &", sixteenths "1 e & a", triplets "1-trip-let".',
+      'Rests are part of the rhythm: release on time.',
+      'With a left-hand pulse, the LH is your metronome. Keep it absolutely steady and fit the right hand on top.',
+      'Polyrhythm 3:2: the hands meet on the beat; the RH notes fall at 0, ⅓, ⅔ and the LH at 0, ½. Say "nice cup of tea" (nice = together, cup = RH, of = LH, tea = RH).',
+      'Polyrhythm 4:3: RH sixteenths against LH triplets. Practise each hand with the click until it is automatic, then combine slowly.',
+    ],
+    mistakes: ['Rushing after rests.', 'Making the LH follow the RH rhythm.'],
+    practise: ['Tap the rhythm on your lap with the metronome before playing it.'],
+  },
+  coordination: {
+    what: 'Two independent hands: an accompaniment pattern under a melody, with different rhythms and touches.',
+    how: [
+      '<b>Alberti bass</b> (low-high-middle-high): fingers 5-1-3-1, hand stays in one position, light rotation of the forearm.',
+      '<b>Broken octave</b> (root-fifth-octave-fifth): 5-2-1-2.',
+      '<b>Root-fifth</b>: 5 on the low root, 1 on the fifth.',
+      '<b>Stride / waltz bass:</b> the low bass note and the chord in the middle register. Move the arm, not the fingers, and look at where you jump <i>before</i> you jump.',
+      'Balance: accompaniment softer than the melody. With touch contrast, the left hand stays connected while the right is detached.',
+    ],
+    mistakes: ['The left-hand pattern speeding up or slowing down with the melody.', 'Both hands at the same volume.'],
+    practise: ['Left hand alone with the metronome until it runs on autopilot, then add the right hand.'],
+  },
+};
+
+// ---------------------------------------------------------------- dynamic fingering
+
+function scaleFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
+  const key = ex.key;
+  const t = scaleTable(key);
+  if (!t) return { html: '', figs: [] };
+  const type = key.mode === 'major' ? 'major' : 'harmonicMinor';
+  const notes = Array.from({ length: 8 }, (_, d) => scaleDegree(key.tonic, type, d, 4));
+  const names = notes.map((n) => pitchName(n));
+  const row = (label: string, fs: number[]) =>
+    `<tr><th>${label}</th>${fs.map((f) => `<td class="${f === 1 ? 'thumb' : f === 4 ? 'four' : ''}">${f}</td>`).join('')}</tr>`;
+  const table = `<div class="scroll"><table class="fing-table"><thead><tr><th></th>${names.map((n) => `<th>${esc(n)}</th>`).join('')}</tr></thead>
+    <tbody>${row('RH', t.rh)}${row('LH', t.lh)}</tbody></table></div>`;
+  const thumbs = (fs: number[]) => [...new Set(fs.slice(0, 7).map((f, i) => (f === 1 ? names[i] : null)).filter(Boolean))].join(' and ');
+  const four = (fs: number[]) => names[fs.slice(0, 7).indexOf(4)];
+  const txt = ul([
+    `<b>Right hand:</b> thumb on ${thumbs(t.rh)}; 4th finger on ${four(t.rh)}.`,
+    `<b>Left hand:</b> thumb on ${thumbs(t.lh)}; 4th finger on ${four(t.lh)}.`,
+    'Over two octaves the pattern simply repeats; only the very top (RH) and very bottom (LH) note may use 5.',
+  ]);
+  const mk = (hand: Hand) => {
+    const fs = hand === 'R' ? t.rh : t.lh;
+    const marks: Mark[] = notes.map((p, i) => ({ midi: midiOf(p), finger: fs[i], label: names[i] }));
+    const arcs: Arc[] = [];
+    for (let i = 0; i < 7; i++) {
+      if (hand === 'R' && fs[i + 1] === 1 && fs[i] > 1) arcs.push({ from: midiOf(notes[i]), to: midiOf(notes[i + 1]), text: 'thumb under' });
+      if (hand === 'L' && fs[i] === 1 && fs[i + 1] > 1) arcs.push({ from: midiOf(notes[i]), to: midiOf(notes[i + 1]), text: `${fs[i + 1]} over` });
+    }
+    return keyboardFigure(marks, hand, `${hand === 'R' ? 'Right' : 'Left'} hand, going up`, arcs);
+  };
+  return { html: `<p>Standard fingering for ${esc(names[0])} ${key.mode === 'major' ? 'major' : 'harmonic minor'} (one octave, going up; going down uses the same fingers in reverse):</p>${table}${txt}`, figs: [mk('R'), mk('L')] };
+}
+
+function arpFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
+  const chord = String(ex.params.chord);
+  const tones: IntervalName[] =
+    chord === 'maj' ? ['P1', 'M3', 'P5'] : chord === 'min' ? ['P1', 'm3', 'P5'] : chord === 'dom7' ? ['P1', 'M3', 'P5', 'm7'] : ['P1', 'm3', 'd5', 'd7'];
+  const key = ex.key;
+  const root = { ...key.tonic, octave: 4 };
+  const ps = [...tones.map((iv) => addInterval(root, iv)), addInterval(root, 'P8')];
+  const finger = (hand: Hand, i: number) => {
+    const top = i === ps.length - 1;
+    const tone = (top ? 0 : i) as 0 | 1 | 2 | 3;
+    return tones.length === 3 ? arpFinger(key, hand, tone as 0 | 1 | 2, i === 0, top) : arp7Finger(key, hand, tone, i === 0, top);
+  };
+  if (finger('R', 0) === undefined) {
+    return {
+      html: '<p>For 7th-chord arpeggios on a black-key root: put the thumb on the first white key of the chord and choose the other fingers so each octave uses the same pattern. Avoid the thumb on black keys.</p>',
+      figs: [],
+    };
+  }
+  const names = ps.map((p) => pitchName(p));
+  const mk = (hand: Hand) =>
+    keyboardFigure(ps.map((p, i) => ({ midi: midiOf(p), finger: finger(hand, i), label: names[i] })), hand, `${hand === 'R' ? 'Right' : 'Left'} hand, one octave going up`);
+  const rh = ps.map((_, i) => finger('R', i)).join('-');
+  const lh = ps.map((_, i) => finger('L', i)).join('-');
+  return {
+    html: `<p>Fingering for this arpeggio, one octave going up (${names.join(' ')}): <b>RH ${rh}</b>, <b>LH ${lh}</b>. Over two octaves the inner octave repeats; the outer finger (5 in white-key arpeggios) is only used at the very top/bottom.</p>`,
+    figs: [mk('R'), mk('L')],
+  };
+}
+
+/** Marks for the first few beats of a hand, with the fingers written in the exercise. */
+function marksFromEvents(ex: Exercise, hand: Hand, untilBeat: number): Mark[] {
+  const seen = new Map<number, Mark>();
+  for (const e of ex.events) {
+    if (e.hand !== hand || e.beat >= untilBeat - 1e-6) continue;
+    if (!seen.has(e.midi)) seen.set(e.midi, { midi: e.midi, finger: e.finger, label: pitchName(e.pitch), kind: e.hold ? 'hold' : undefined });
+  }
+  return [...seen.values()].sort((a, b) => a.midi - b.midi);
+}
+
+function eventFigures(ex: Exercise, until: number, title: (h: Hand) => string): string[] {
+  return (['R', 'L'] as Hand[])
+    .map((h) => {
+      const m = marksFromEvents(ex, h, until);
+      return m.length ? keyboardFigure(m, h, title(h)) : '';
+    })
+    .filter(Boolean);
+}
+
+function chordFigure(ex: Exercise): string[] {
+  if (ex.slots || !ex.events.length) return [];
+  const first = ex.events.filter((e) => e.beat < 1e-6);
+  const lh = first.filter((e) => e.hand === 'L').map((e) => ({ midi: e.midi, label: pitchName(e.pitch) }));
+  const rh = first.filter((e) => e.hand === 'R').map((e) => ({ midi: e.midi, label: pitchName(e.pitch) }));
+  const label = ex.labels?.[0]?.text ?? 'First chord';
+  return [rh.length ? keyboardFigure(rh, 'R', `${label}: right hand`) : '', lh.length ? keyboardFigure(lh, 'L', `${label}: left hand`) : ''].filter(Boolean);
+}
+
+function thirdsFigure(ex: Exercise): string[] {
+  const out: string[] = [];
+  for (const h of ['R', 'L'] as Hand[]) {
+    const first = ex.events.filter((e) => e.hand === h && e.beat < 1e-6).sort((a, b) => a.midi - b.midi);
+    if (first.length < 2) continue;
+    const [lo, hi] = [first[0], first[first.length - 1]];
+    const goingDown = h === 'L' && ex.params.hands === 'contrary';
+    const f = h === 'R' ? [1, 3] : goingDown ? [3, 1] : [5, 3];
+    out.push(keyboardFigure([{ midi: lo.midi, finger: f[0], label: pitchName(lo.pitch) }, { midi: hi.midi, finger: f[1], label: pitchName(hi.pitch) }], h, `${h === 'R' ? 'Right' : 'Left'} hand: first third`));
+  }
+  return out;
+}
+
+function pairFigure(ex: Exercise, upperFinger: number): string[] {
+  const out: string[] = [];
+  for (const h of ['R', 'L'] as Hand[]) {
+    const first = ex.events.filter((e) => e.hand === h && e.beat < 1e-6).sort((a, b) => a.midi - b.midi);
+    if (first.length < 2) continue;
+    const [lo, hi] = [first[0], first[first.length - 1]];
+    const marks: Mark[] =
+      h === 'R'
+        ? [{ midi: lo.midi, finger: 1, label: pitchName(lo.pitch) }, { midi: hi.midi, finger: upperFinger, label: pitchName(hi.pitch) }]
+        : [{ midi: lo.midi, finger: upperFinger, label: pitchName(lo.pitch) }, { midi: hi.midi, finger: 1, label: pitchName(hi.pitch) }];
+    out.push(keyboardFigure(marks, h, `${h === 'R' ? 'Right' : 'Left'} hand frame`));
+  }
+  return out;
+}
+
+export function guideHtml(ex: Exercise): string {
+  const t = TEXT[ex.family];
+  let fingering = '';
+  let figs: string[] = [];
+  const p = ex.params;
+  switch (ex.family) {
+    case 'scale': ({ html: fingering, figs } = scaleFingeringHtml(ex)); break;
+    case 'arpeggio': ({ html: fingering, figs } = arpFingeringHtml(ex)); break;
+    case 'thumbUnder':
+      figs = eventFigures(ex, Number(p.k) * 0.5, (h) => `${h === 'R' ? 'Right' : 'Left'} hand: one cycle`);
+      fingering = `<p>One cycle: fingers ${Array.from({ length: Number(p.k) }, (_, i) => i + 1).join('-')}, then the thumb passes under to the next key, then back. The numbers in the score show every finger.</p>`;
+      break;
+    case 'trill': {
+      const per = Number(p.burst) === 8 ? 2 : 1;
+      figs = eventFigures(ex, per + 1, (h) => `${h === 'R' ? 'Right' : 'Left'} hand: first position`);
+      break;
+    }
+    case 'rotation': figs = eventFigures(ex, 2, (h) => `${h === 'R' ? 'Right' : 'Left'} hand: hold (orange) and repeat`); break;
+    case 'independence': figs = eventFigures(ex, 4, (h) => `${h === 'R' ? 'Right' : 'Left'} hand: five-finger position, first bar`); break;
+    case 'slurs': figs = eventFigures(ex, 2, (h) => `${h === 'R' ? 'Right' : 'Left'} hand: first two slurs`); break;
+    case 'ricochet': figs = pairFigure(ex, 5); break;
+    case 'octaves': figs = pairFigure(ex, 5); break;
+    case 'thirds':
+      figs = thirdsFigure(ex);
+      fingering = '<p>Going up: RH 1-3, 2-4, 3-5, then shift and start again with 1-3. LH going up: 5-3, 4-2, 3-1, then shift. Going down, the same pairs in reverse order.</p>';
+      break;
+    case 'chords':
+    case 'progression': figs = chordFigure(ex); break;
+    case 'coordination': figs = eventFigures(ex, ex.beatsPerBar, (h) => (h === 'L' ? 'Left hand: first bar' : 'Right hand: first bar')).slice(-1); break;
+    default: break;
+  }
+  return `
+    <div class="guide-grid">
+      <div class="guide-text">
+        <p class="g-what">${t.what}</p>
+        ${fingering ? sec('Fingering for this exercise', fingering) : ''}
+        ${sec('How to play it', ul(t.how))}
+        ${sec('Watch out for', ul(t.mistakes))}
+        ${sec('How to practise', ul(t.practise))}
+        <details class="g-basics"><summary>Piano basics: posture, hand shape, finger numbers</summary>${BASICS}</details>
+      </div>
+      <div class="guide-figs">${fingerNumbersFigure()}${figs.join('')}</div>
+    </div>`;
+}
+

@@ -13,6 +13,7 @@ export interface Settings {
   outputId: string;
   passThreshold: number;
   unlockAll: boolean;
+  fingers: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -25,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   outputId: 'synth',
   passThreshold: 80,
   unlockAll: false,
+  fingers: true,
 };
 
 const DB = 'piano-practice';

@@ -4,6 +4,7 @@ import {
   type Key, type Pitch, type ScaleType, type IntervalName,
 } from '../theory';
 import { type Family, Seq, sampleKey, handsLabel } from './common';
+import { scaleFinger, arpFinger, arp7Finger } from '../fingering';
 
 const BPB = 4;
 type HandMode = 'R' | 'L' | 'parallel' | 'contrary';
@@ -90,6 +91,10 @@ export const scale: Family<ScaleP> = {
     const seq = new Seq();
     const d = 1 / p.sub;
     const maxH = Math.max(...pairs.map(([r]) => Math.abs(r)));
+    const rMin = Math.min(...pairs.map(([r]) => r));
+    const rMax = Math.max(...pairs.map(([r]) => r));
+    const lMin = Math.min(...pairs.map(([, l]) => l));
+    const lMax = Math.max(...pairs.map(([, l]) => l));
     const lastOnset = (pairs.length - 1) * d;
     const end = endBeat(lastOnset);
     pairs.forEach(([r, l], i) => {
@@ -98,9 +103,9 @@ export const scale: Family<ScaleP> = {
       const dur = last ? end - beat : d;
       const level = p.dyn === 'cresc' ? 0.7 + 0.6 * (Math.abs(r) / maxH) : undefined;
       const opts = { art: (last ? 'normal' : p.art) as 'legato' | 'staccato' | 'normal', level };
-      if (p.pattern !== 'L') seq.add('R', deg(p.key, type, r, rhOct), beat, dur, opts);
+      if (p.pattern !== 'L') seq.add('R', deg(p.key, type, r, rhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'R', r, r === rMin, r === rMax) });
       if (p.pattern !== 'R') {
-        seq.add('L', deg(p.key, type, l, lhOct), beat, dur, opts);
+        seq.add('L', deg(p.key, type, l, lhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'L', l, l === lMin, l === lMax) });
       }
     });
     const patternName = { R: 'Right hand', L: 'Left hand', parallel: 'Hands together', contrary: 'Contrary motion', russian: 'Russian pattern' }[p.pattern];
@@ -179,8 +184,15 @@ export const arpeggio: Family<ArpP> = {
       if (g === 3 && !last && i % 3 === 0) tup = seq.newTuplet(3, 1);
       const accent = i % g === 0;
       const opts = { level: accent ? 1.3 : 1, accent, art: 'legato' as const, tuplet: g === 3 && !last ? tup : undefined };
-      if (p.hands !== 'L') seq.add('R', at(iv, o, 4), beat, dur, opts);
-      if (p.hands !== 'R') seq.add('L', at(iv, o, p.hands === 'L' ? 3 : 2), beat, dur, opts);
+      const tone = tones.indexOf(iv);
+      const lowest = o === 0 && tone === 0;
+      const highest = o === p.octaves;
+      const fing = (h: 'R' | 'L') =>
+        tones.length === 3
+          ? arpFinger(p.key, h, (tone === -1 ? 0 : tone) as 0 | 1 | 2, lowest, highest)
+          : arp7Finger(p.key, h, (tone === -1 ? 0 : tone) as 0 | 1 | 2 | 3, lowest, highest);
+      if (p.hands !== 'L') seq.add('R', at(iv, o, 4), beat, dur, { ...opts, finger: fing('R') });
+      if (p.hands !== 'R') seq.add('L', at(iv, o, p.hands === 'L' ? 3 : 2), beat, dur, { ...opts, finger: fing('L') });
     });
     const name = { maj: 'major', min: 'minor', dom7: 'dominant 7th', dim7: 'diminished 7th' }[p.chord];
     return {

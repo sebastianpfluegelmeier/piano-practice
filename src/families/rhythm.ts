@@ -164,12 +164,12 @@ export const coordination: Family<CoordP> = {
     prog.forEach((d, bar) => {
       const b0 = bar * bpb;
       const [r, t, f] = triad(d, 3);
-      const add = (ps: Pitch[], off: number, dur: number) => seq.chord('L', ps, b0 + off, dur, { art: lhArt });
+      const add = (ps: Pitch[], off: number, dur: number, finger?: number) => seq.chord('L', ps, b0 + off, dur, { art: lhArt, finger });
       switch (p.lh) {
         case 'block': add([r, t, f], 0, bpb); break;
-        case 'rootFifth': [r, f, r, f].forEach((x, i) => add([i % 2 ? x : addInterval(x, 'P1', -1)], i, 1)); break;
-        case 'alberti': [r, f, t, f, r, f, t, f].forEach((x, i) => add([x], i * 0.5, 0.5)); break;
-        case 'broken': [r, f, addInterval(r, 'P8'), f, r, f, addInterval(r, 'P8'), f].forEach((x, i) => add([x], i * 0.5, 0.5)); break;
+        case 'rootFifth': [r, f, r, f].forEach((x, i) => add([i % 2 ? x : addInterval(x, 'P1', -1)], i, 1, i % 2 ? 1 : 5)); break;
+        case 'alberti': [r, f, t, f, r, f, t, f].forEach((x, i) => add([x], i * 0.5, 0.5, [5, 1, 3, 1][i % 4])); break;
+        case 'broken': [r, f, addInterval(r, 'P8'), f, r, f, addInterval(r, 'P8'), f].forEach((x, i) => add([x], i * 0.5, 0.5, [5, 2, 1, 2][i % 4])); break;
         case 'stride':
           add([addInterval(r, 'P1', -1)], 0, 1); add([r, t, f], 1, 1);
           add([addInterval(f, 'P1', -1)], 2, 1); add([r, t, f], 3, 1);

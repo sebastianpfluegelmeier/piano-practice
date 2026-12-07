@@ -22,6 +22,10 @@ scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 
 - **Learning path inside a type**: keys open along the circle of fifths (2 at first, +1 per mastered exercise); one hand before hands together, legato before staccato, triads before 7th chords, simple rhythms before polyrhythms (a new stage every 2 masteries).
 - Levels change when an exercise is mastered, parked or reviewed, not on every repeat.
 
+## How to play
+
+Every exercise has a "How to play" panel (opens automatically the first time you meet a type): what it trains, the fingering for the exact exercise (scale and arpeggio fingering tables and keyboard diagrams), how to play it, common mistakes and how to practise. Standard fingerings are also printed in the score (toggle in Settings).
+
 ## Difficulty and progression
 
 Every family has a rating. An exercise's difficulty = structural part (pattern, hands, key, articulation, voicing style…) + tempo part (log of notes per second). The generator samples random variants and solves for the tempo that lands the total near `rating + 0.3`. After a run, the rating moves Elo-style: `rating += 0.6 · (outcome − expected)`. Weak or rarely practised keys are picked more often.

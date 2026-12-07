@@ -3,6 +3,7 @@ import { Midi, type NoteMsg } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
 import { renderScore, loadNotationFonts, type Rendered } from './notation';
+import { guideHtml } from './guides';
 import { FAMILIES, familyById } from './engine';
 import type { Family } from './families/common';
 import { scoreRun, type ScoreOutput } from './scoring';
@@ -61,8 +62,10 @@ function showView(v: string) {
   if (v === 'practice' && mode !== 'run' && mode !== 'countin') {
     // Settings may have changed which families are available.
     const b = lib.session.block;
-    if (b && !fams().includes(b.family)) loadCurrent();
-    else if (cur) drawScore();
+    if (b && !settings.enabled.includes(b.family)) {
+      lib.session.block = null;
+      loadCurrent();
+    } else if (cur) drawScore();
   }
 }
 
@@ -126,6 +129,7 @@ function practiceSkeleton() {
       </div>
       <p class="ex-instr" id="ex-instr"></p>
       <div class="ex-meta" id="ex-meta"></div>
+      <div class="guide" id="guide" hidden></div>
       <div class="score-wrap" id="score-wrap">
         <div class="score" id="score"></div>
         <div class="cursor" id="cursor" hidden></div>
@@ -134,6 +138,7 @@ function practiceSkeleton() {
       <div class="results" id="results" hidden></div>
     </article>
     <div class="controls">
+      <button class="quiet-button" id="btn-guide" type="button" aria-expanded="false">How to play</button>
       <button class="quiet-button" id="btn-listen" type="button">Listen</button>
       <button class="quiet-button" id="btn-try" type="button">Try it</button>
       <button class="primary-button" id="btn-start" type="button">Start with metronome</button>
@@ -155,8 +160,39 @@ function practiceSkeleton() {
     void saveLib();
     loadCurrent('Skipped. It comes back tomorrow.');
   };
+  $('#btn-guide').onclick = () => toggleGuide();
   $('#tempo-down').onclick = () => changeTempo(-1);
   $('#tempo-up').onclick = () => changeTempo(1);
+}
+
+// ---------------------------------------------------------------- how-to-play guide
+
+function guideSeen(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem('pp-guide-seen') || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+function toggleGuide(open?: boolean) {
+  const g = $('#guide');
+  const show = open ?? g.hidden;
+  if (show && cur) g.innerHTML = guideHtml(cur.ex);
+  g.hidden = !show;
+  const b = $('#btn-guide');
+  b.classList.toggle('is-on', show);
+  b.setAttribute('aria-expanded', String(show));
+  b.textContent = show ? 'Hide how to play' : 'How to play';
+  if (show && cur) {
+    const seen = guideSeen();
+    seen.add(cur.family.id);
+    try {
+      localStorage.setItem('pp-guide-seen', JSON.stringify([...seen]));
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 function feedback(text: string, kind: '' | 'success' | 'error' = '') {
@@ -247,6 +283,9 @@ function showExercise() {
   mode = 'idle';
   syncButtons();
   updateLevelPanel();
+  const firstTime = !guideSeen().has(family.id);
+  if (firstTime) toggleGuide(true);
+  else if (!$('#guide').hidden) $('#guide').innerHTML = guideHtml(ex);
   const ms = ex.slots ? [48, 84] : ex.events.map((e) => e.midi);
   kb.setRange(Math.min(...ms), Math.max(...ms));
   kb.setHints([]);
@@ -265,7 +304,7 @@ function drawScore() {
   const el = $('#score');
   const w = Math.max(320, Math.round(el.clientWidth || 900));
   try {
-    cur.rendered = renderScore(el, cur.ex, w);
+    cur.rendered = renderScore(el, cur.ex, w, { fingers: settings.fingers });
   } catch (err) {
     console.error(err);
     el.innerHTML = `<p class="empty" style="padding:1rem">Could not draw this exercise: ${esc(String(err))}</p>`;
@@ -841,6 +880,7 @@ function renderSettings() {
       <h2>Practice</h2>
       <div class="form-grid">
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
+        <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
         <label class="field"><span>Pass mark</span>
           <select id="s-pass">${[70, 75, 80, 85, 90].map((v) => opt(String(v), `${v} overall (and 90 % notes)`, String(settings.passThreshold))).join('')}</select>
         </label>
@@ -881,6 +921,10 @@ function renderSettings() {
   };
   ($('#s-hints') as HTMLInputElement).onchange = (e) => {
     settings.hints = (e.target as HTMLInputElement).checked;
+    void saveSettings();
+  };
+  ($('#s-fingers') as HTMLInputElement).onchange = (e) => {
+    settings.fingers = (e.target as HTMLInputElement).checked;
     void saveSettings();
   };
   ($('#s-pass') as HTMLSelectElement).onchange = (e) => {
