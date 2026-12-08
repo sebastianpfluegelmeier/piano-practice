@@ -18,6 +18,7 @@ import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
 import type { Exercise, PlayedNote, RunRecord, FamilyId } from './types';
+import { MicRecorder, findOnset, combine as combineCalib } from './miccalib';
 
 // ---------------------------------------------------------------- helpers
 
@@ -584,6 +585,9 @@ function waitNote(m: number) {
 
 // ---------------------------------------------------------------- scored run
 
+/** Tempos below this get a soft eighth-note tick between the metronome clicks. */
+const SUB_CLICK_BPM = 60;
+
 /** Beat where the last note (or chord slot) stops sounding: a trailing rest is not waited out. */
 function soundEnd(ex: Exercise, events = ex.events, slots = ex.slots): number {
   let end = 0;
@@ -605,7 +609,9 @@ async function startRun(countInBars = 1) {
   const countIn = ex.beatsPerBar * countInBars;
   const t0 = ctx.currentTime + 0.35 + countIn * beatSec;
   const endBeat = soundEnd(ex);
-  audio.clicks(t0, beatSec, -countIn, Math.ceil(endBeat - 1e-6), ex.beatsPerBar);
+  // Below 60 BPM a soft tick between the beats shortens the wait for the next click.
+  audio.clicks(t0, beatSec, -countIn, Math.ceil(endBeat - 1e-6), ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM);
+  audio.resetClock();
   t0Perf = audio.perfAt(t0);
   startLagMonitor();
   played = [];
@@ -629,10 +635,23 @@ async function startRun(countInBars = 1) {
     if (beat < 0) {
       ci.hidden = false;
       ciNum.textContent = String(Math.max(1, Math.floor(beat + countIn) + 1));
+      audio.sampleClock();
     } else {
       if (mode === 'countin') {
         mode = 'run';
         ci.hidden = true;
+        // Refine the start time from the clock readings taken during the count-in.
+        if (audio.clockSamples() >= 5) {
+          const refined = audio.stablePerfAt(t0);
+          const d = refined - t0Perf;
+          if (Math.abs(d) < 100) {
+            t0Perf = refined;
+            for (const p of played) {
+              p.on -= d;
+              if (p.off !== null) p.off -= d;
+            }
+          }
+        }
       }
       placeCursor(Math.min(beat, ex.totalBeats));
     }
@@ -735,7 +754,8 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
   if (s.meanAbsMs !== null) {
     const t = s.tendencyMs ?? 0;
     const tend = Math.abs(t) < 8 ? 'centred on the beat' : t < 0 ? `rushing by ${-t} ms` : `dragging by ${t} ms`;
-    notes.push(`<li>Timing: <b>±${s.meanAbsMs} ms</b> average, ${tend}</li>`);
+    const pct = cur ? (100 * s.meanAbsMs) / (60000 / cur.ex.bpm) : null;
+    notes.push(`<li>Timing: <b>±${s.meanAbsMs} ms</b> average${pct !== null ? ` (${pct < 1 ? pct.toFixed(1) : Math.round(pct)} % of a beat)` : ''}, ${tend}</li>`);
   }
   if (s.syncMs !== null) notes.push(`<li>Hands together: <b>${s.syncMs} ms</b> apart on shared beats</li>`);
   if (s.velocityCv !== null) notes.push(`<li>Velocity spread: <b>${Math.round(s.velocityCv * 100)} %</b>${cur?.ex.dynamics === 'shape' ? ' within each dynamic level' : ''}</li>`);
@@ -834,6 +854,10 @@ function onNote(m: NoteMsg) {
     }
   }
   if (calib && m.type === 'on') calib.taps.push(m.t);
+  if (micCal && m.type === 'on') {
+    micCal.notes.push(m.t);
+    micCal.onNote();
+  }
 }
 
 // ---------------------------------------------------------------- progress view
@@ -1134,6 +1158,8 @@ function bindUsersPanel() {
 // ---------------------------------------------------------------- settings view
 
 let calib: { taps: number[]; clicks: number[] } | null = null;
+let micCal: { notes: number[]; onNote: () => void } | null = null;
+let micBusy = false;
 
 async function saveSettings() {
   await store.saveSettings(settings, uid());
@@ -1160,8 +1186,9 @@ function renderSettings() {
         <label class="field"><span>Metronome volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}"></label>
         <div class="field"><span>Latency compensation</span>
           <div class="row"><input id="s-lat" type="number" step="1" min="-200" max="300" value="${settings.latencyMs}" style="width:7rem"> <span>ms</span>
-          <button class="quiet-button" id="s-calib" type="button">Calibrate</button></div>
-          <small id="calib-msg">Subtracted from every note. Calibrate: tap any key exactly with 12 clicks.</small>
+          <button class="quiet-button" id="s-miccal" type="button">Calibrate with microphone</button>
+          <button class="quiet-button" id="s-calib" type="button">Tap calibration</button></div>
+          <small id="calib-msg">Subtracted from every note. <b>Microphone</b> (most accurate): the iPad listens to its own clicks and to your piano, and compares that with the MIDI notes, so your playing accuracy does not matter. Use the iPad speaker and the piano's speakers (no headphones), in a quiet room. <b>Tap</b>: play a key exactly with 12 clicks.</small>
         </div>
       </div>
     </section>
@@ -1269,6 +1296,7 @@ function renderSettings() {
   };
   bindUsersPanel();
   $('#s-calib').onclick = calibrate;
+  $('#s-miccal').onclick = () => void micCalibrate();
   $('#s-diag').onclick = renderTimingDiag;
   renderTimingDiag();
   $('#s-reset').onclick = () => {
@@ -1316,7 +1344,7 @@ function renderTimingDiag() {
           err <= 10
             ? `In the app, notes are timed to within about ±${Math.max(2, err)} ms.`
             : `In the app, note times can be off by up to about ${err} ms.`
-        } Before that, the cable adds about 1 ms over USB; Bluetooth MIDI can add up to about 15 ms of jitter on iPad. Timing tolerances are 20–40 ms and normal human variation is 10–30 ms, so with USB the timing score reflects your playing; over Bluetooth, differences of a few points can be noise.`;
+        } Before that, the cable adds about 1 ms over USB; Bluetooth MIDI can add up to about 15 ms of jitter on iPad. Timing tolerances are 20–40 ms (wider below 75 BPM: 5 % of a beat, up to 80 ms) and normal human variation is 10–30 ms, so with USB the timing score reflects your playing; over Bluetooth, differences of a few points can be noise.`;
   el.innerHTML = `<div class="scroll"><table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${esc(v)}</td></tr>`).join('')}</tbody></table></div><p class="feedback">${esc(verdict)}</p>`;
 }
 
@@ -1328,11 +1356,16 @@ function calibrate() {
   const t0 = ctx.currentTime + 0.5;
   const n = 12;
   audio.clicks(t0, beat, 0, n, 4);
-  calib = { taps: [], clicks: Array.from({ length: n }, (_, i) => audio.perfAt(t0 + i * beat)) };
+  calib = { taps: [], clicks: [] };
+  audio.resetClock();
+  const sampler = setInterval(() => audio.sampleClock(), 50);
   const msg = $('#calib-msg');
   msg.textContent = 'Tap any key on every click…';
   setTimeout(() => {
+    clearInterval(sampler);
     if (!calib) return;
+    // Click times from the median clock reading (a single reading can be 10+ ms off).
+    calib.clicks = Array.from({ length: n }, (_, i) => audio.stablePerfAt(t0 + i * beat));
     const offs: number[] = [];
     for (const tap of calib.taps) {
       const c = calib.clicks.reduce((a, b) => (Math.abs(b - tap) < Math.abs(a - tap) ? b : a));
@@ -1350,6 +1383,128 @@ function calibrate() {
     msg.textContent = `Measured ${med} ms from ${offs.length} taps. Saved.`;
     void saveSettings();
   }, (n * beat + 1) * 1000);
+}
+
+/**
+ * Microphone calibration (see miccalib.ts): step 1 records the app's own clicks, step 2 records
+ * piano notes with their MIDI timestamps. Output delay + MIDI delay = latency, independent of how
+ * precisely anything is played.
+ */
+async function micCalibrate() {
+  if (micBusy) return;
+  const msg = $('#calib-msg');
+  const say = (h: string) => (msg.innerHTML = h);
+  micBusy = true;
+  stopAll();
+  const ctx = await audio.ready();
+  audio.setRecording(true);
+  const rec = new MicRecorder();
+  let sampler = 0 as unknown as ReturnType<typeof setInterval>;
+  const done = () => {
+    clearInterval(sampler);
+    rec.stop();
+    audio.setRecording(false);
+    micCal = null;
+    micBusy = false;
+  };
+  try {
+    await rec.start(ctx);
+  } catch (e) {
+    done();
+    const denied = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    say(
+      denied
+        ? 'Microphone access was refused. Allow it for this site (in MIDIWeb: iPad Settings → MIDIWeb → Microphone) and try again, or use Tap calibration.'
+        : 'This browser gives no microphone access. Use Tap calibration instead.',
+    );
+    return;
+  }
+  // Recordings are analysed in audio-context milliseconds; MIDI timestamps are mapped into that
+  // clock with the median of many clock readings (a single one can be 10+ ms off).
+  const ctxMs = (t: number) => t * 1000;
+  const offs: number[] = [];
+  sampler = setInterval(() => offs.push(audio.perfAt(ctx.currentTime) - ctx.currentTime * 1000), 50);
+  const offset = () => [...offs].sort((a, b) => a - b)[offs.length >> 1] ?? audio.perfAt(ctx.currentTime) - ctx.currentTime * 1000;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  try {
+    // Step 1: the app's clicks through speaker and microphone.
+    say('<b>Step 1 of 2:</b> stay quiet. Listening to 10 clicks…');
+    await sleep(700);
+    rec.clear();
+    const vol = audio.volume;
+    audio.volume = 1;
+    const beat = 0.6;
+    const t0 = ctx.currentTime + 0.4;
+    const clicks = Array.from({ length: 10 }, (_, i) => t0 + i * beat);
+    for (const c of clicks) audio.click(c, 'accent');
+    await sleep((0.4 + clicks.length * beat + 0.6) * 1000);
+    audio.volume = vol;
+    const r1 = rec.take(ctxMs);
+    const clickOffs = clicks.flatMap((c) => {
+      const o = findOnset(r1, ctxMs(c), 20, 400);
+      return o ? [o.perf - ctxMs(c)] : [];
+    });
+    if (clickOffs.length < 6) {
+      done();
+      say(`The microphone heard only ${clickOffs.length} of 10 clicks. Turn up the metronome volume, unplug headphones and try again.`);
+      return;
+    }
+    // Step 2: piano notes, as MIDI and as sound. Timing does not matter.
+    const want = 10;
+    rec.clear();
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(resolve, 25000);
+      const show = (n: number) =>
+        say(`<b>Step 2 of 2:</b> play a short, loud high C (two octaves above middle C), about once a second. <b>${n} / ${want}</b>`);
+      show(0);
+      micCal = {
+        notes: [],
+        onNote: () => {
+          const n = micCal!.notes.length;
+          show(Math.min(n, want));
+          if (n >= want) {
+            clearTimeout(timeout);
+            setTimeout(resolve, 700);
+          }
+        },
+      };
+    });
+    const notes = micCal?.notes ?? [];
+    const r2 = rec.take(ctxMs);
+    const off = offset();
+    // Only notes with a gap before them, so the previous one does not hide the attack.
+    const pianoOffs = notes.flatMap((t, i) => {
+      if (i > 0 && t - notes[i - 1] < 350) return [];
+      const o = findOnset(r2, t - off, 120, 300);
+      return o ? [o.perf - (t - off)] : [];
+    });
+    done();
+    const res = combineCalib(clickOffs, pianoOffs);
+    if (!res) {
+      say(
+        pianoOffs.length < 4
+          ? `The microphone heard only ${pianoOffs.length} of ${notes.length} piano notes${notes.length < 4 ? ' (and few MIDI notes arrived — check the MIDI connection)' : ''}. Turn up the piano, play louder and leave about a second between notes.`
+          : 'The measurements were too inconsistent. Try again in a quieter room.',
+      );
+      return;
+    }
+    const before = settings.latencyMs;
+    settings.latencyMs = res.latencyMs;
+    ($('#s-lat') as HTMLInputElement).value = String(res.latencyMs);
+    await saveSettings();
+    const midiNote =
+      res.pianoSpread > 4
+        ? ` The MIDI notes arrive unevenly (±${res.pianoSpread} ms, typical for Bluetooth MIDI); USB is steadier.`
+        : '';
+    say(
+      `<b>Latency ${res.latencyMs} ms</b> (was ${before} ms). Saved.<br>` +
+        `Clicks: ${res.clickMs} ms from scheduling to the microphone (±${res.clickSpread}, ${res.clicks} clicks). ` +
+        `Piano: sound at the microphone ${res.pianoMs >= 0 ? `${res.pianoMs} ms after` : `${-res.pianoMs} ms before`} the MIDI timestamp (±${res.pianoSpread}, ${res.notes} notes).${midiNote}`,
+    );
+  } catch (e) {
+    done();
+    say(`Calibration failed: ${e instanceof Error ? e.message : String(e)}. Try again or use Tap calibration.`);
+  }
 }
 
 // ---------------------------------------------------------------- boot
@@ -1420,6 +1575,7 @@ void boot();
   next: () => mainAction(),
   midi,
   current: () => cur,
+  audio,
   t0: () => t0Perf,
   mode: () => mode,
 };

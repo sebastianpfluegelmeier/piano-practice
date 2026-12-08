@@ -6,6 +6,19 @@ export class Audio {
   private runGain: GainNode | null = null;
 
   private mediaEl: HTMLAudioElement | null = null;
+  /** While the microphone records, the iOS audio session must allow input. */
+  private recording = false;
+
+  /** Switch the (iOS) audio session to play-and-record for a microphone measurement, and back. */
+  setRecording(on: boolean) {
+    this.recording = on;
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession) nav.audioSession.type = on ? 'play-and-record' : 'playback';
+    } catch {
+      /* not supported */
+    }
+  }
 
   /**
    * iPad/iPhone silent mode mutes Web Audio, but not media playback. Declaring the audio session
@@ -15,7 +28,7 @@ export class Audio {
   private keepAudibleInSilentMode() {
     try {
       const nav = navigator as Navigator & { audioSession?: { type: string } };
-      if (nav.audioSession) nav.audioSession.type = 'playback';
+      if (nav.audioSession && !this.recording) nav.audioSession.type = 'playback';
     } catch {
       /* not supported */
     }
@@ -78,6 +91,35 @@ export class Audio {
     return fallback;
   }
 
+  private offs: number[] = [];
+
+  /**
+   * Take one reading of the context→performance.now() offset. A single reading can be off by
+   * 10+ ms (right after the context starts, getOutputTimestamp is not valid yet); call this often
+   * and use stablePerfAt for anything that is measured against.
+   */
+  sampleClock() {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    this.offs.push(this.perfAt(ctx.currentTime) - ctx.currentTime * 1000);
+    if (this.offs.length > 30) this.offs.shift();
+  }
+
+  clockSamples(): number {
+    return this.offs.length;
+  }
+
+  /** perfAt using the median of recent clock readings (falls back to one reading). */
+  stablePerfAt(ctxTime: number): number {
+    if (this.offs.length < 5) return this.perfAt(ctxTime);
+    const a = [...this.offs].sort((x, y) => x - y);
+    return ctxTime * 1000 + a[a.length >> 1];
+  }
+
+  resetClock() {
+    this.offs = [];
+  }
+
   ctxAt(perf: number): number {
     return this.ensure().currentTime + (perf - this.perfAt(this.ensure().currentTime)) / 1000;
   }
@@ -103,24 +145,33 @@ export class Audio {
     }
   }
 
-  click(at: number, accent: boolean) {
+  /** kind: 'accent' (bar start), 'beat', or 'sub' (a soft, short tick between beats). */
+  click(at: number, kind: boolean | 'accent' | 'beat' | 'sub') {
+    const k = kind === true ? 'accent' : kind === false ? 'beat' : kind;
     const ctx = this.ensure();
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'square';
-    osc.frequency.value = accent ? 1760 : 1175;
-    const v = (accent ? 0.32 : 0.2) * this.volume;
+    osc.frequency.value = k === 'accent' ? 1760 : k === 'beat' ? 1175 : 2350;
+    const v = (k === 'accent' ? 0.32 : k === 'beat' ? 0.2 : 0.07) * this.volume;
+    const len = k === 'sub' ? 0.02 : 0.045;
     g.gain.setValueAtTime(0, at);
     g.gain.linearRampToValueAtTime(v, at + 0.001);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len);
     osc.connect(g).connect(this.bus());
     osc.start(at);
-    osc.stop(at + 0.06);
+    osc.stop(at + len + 0.015);
   }
 
-  /** Schedule clicks for beats [from, to) where beat 0 is at ctx time `t0`. */
-  clicks(t0: number, beatSec: number, from: number, to: number, beatsPerBar: number) {
-    for (let b = from; b < to; b++) this.click(t0 + b * beatSec, ((b % beatsPerBar) + beatsPerBar) % beatsPerBar === 0);
+  /**
+   * Schedule clicks for beats [from, to) where beat 0 is at ctx time `t0`. With `eighths`, a soft
+   * tick also falls halfway between beats (slow tempos: shorter waits make the beat easier to hit).
+   */
+  clicks(t0: number, beatSec: number, from: number, to: number, beatsPerBar: number, eighths = false) {
+    for (let b = from; b < to; b++) {
+      this.click(t0 + b * beatSec, ((b % beatsPerBar) + beatsPerBar) % beatsPerBar === 0);
+      if (eighths && b + 1 < to) this.click(t0 + (b + 0.5) * beatSec, 'sub');
+    }
   }
 
   note(midi: number, vel: number, at: number, dur: number) {

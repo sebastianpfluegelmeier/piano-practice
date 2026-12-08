@@ -49,6 +49,11 @@ function pearson(a: number[], b: number[]): number | null {
  * Accuracy from mistakes: every missed, wrong or extra note counts. The error rate is weighted ×3,
  * so 1 % mistakes → 97, 5 % → 85, 10 % → 70, a third or more → 0.
  */
+/** Timing tolerance in ms for a typical note spacing `sub` at a beat length `beatMs` (see score()). */
+export function timingTolerance(sub: number, beatMs: number): number {
+  return clamp(Math.max(Math.min(0.12 * sub, 40), 0.05 * Math.min(sub, beatMs)), 20, 80);
+}
+
 export function accuracy(missed: number, extra: number, expected: number): number {
   if (!expected) return 0;
   return 100 * clamp(1 - (MISTAKE_WEIGHT * (missed + extra)) / expected, 0, 1);
@@ -85,9 +90,12 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   const onsets = [...new Set(evs.map((x) => Math.round(x.t)))].sort((a, b) => a - b);
   const gaps = onsets.slice(1).map((t, i) => t - onsets[i]).filter((g) => g > 5);
   const sub = gaps.length ? median(gaps) : beatMs;
-  // Timing tolerance: mostly absolute (good players are within ~10–20 ms whatever the note
-  // length), a little wider for slow music: 12 % of the note spacing, 20–40 ms.
-  const tol = clamp(0.12 * sub, 20, 40);
+  // Timing tolerance: mostly absolute at normal tempos (good players are within ~10–20 ms
+  // whatever the note length): 12 % of the note spacing, 20–40 ms. At slow tempos placing a note
+  // after a long wait is harder, so it becomes relative: 5 % of the time between cues (a beat,
+  // or the note spacing when notes come faster), up to 80 ms. Only matters below ~75 BPM.
+  const tol = timingTolerance(sub, beatMs);
+  const perfect = Math.max(5, tol / 8);
 
   // Matching window per event: half the distance to the nearest other event of the same pitch.
   const byMidi = new Map<number, number[]>();
@@ -161,8 +169,9 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   // Timing.
   const errs = results.filter((r) => r.errMs !== null).map((r) => r.errMs!);
   const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
-  // 100 only within 5 ms on average (about the measuring precision), ~half at the tolerance, 0 at twice it.
-  let timing = meanAbs === null ? null : 100 * clamp((2 * tol - meanAbs) / (2 * tol - 5), 0, 1);
+  // 100 only within 5 ms on average (about the measuring precision; 1/8 of the tolerance at slow
+  // tempos), ~half at the tolerance, 0 at twice it.
+  let timing = meanAbs === null ? null : 100 * clamp((2 * tol - meanAbs) / (2 * tol - perfect), 0, 1);
 
   // Hand sync on shared onsets.
   const groups = new Map<number, { R: number[]; L: number[] }>();
@@ -308,7 +317,9 @@ function scoreSlots(ex: Exercise, played: PlayedNote[], passThreshold: number): 
   // Each chord counts as one unit: a chord that is not fully right is a mistake.
   const notes = 100 * clamp(1 - MISTAKE_WEIGHT * (1 - mean(slotScores)), 0, 1);
   const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
-  const timing = meanAbs === null ? null : 100 * clamp((90 - meanAbs) / 80, 0, 1);
+  // Chords: 0 at 90 ms (or 9 % of a beat at slow tempos), 100 within a ninth of that.
+  const lim = Math.max(90, 0.09 * beatMs);
+  const timing = meanAbs === null ? null : 100 * clamp((lim - meanAbs) / (lim * (8 / 9)), 0, 1);
   const c = cv(vels);
   const dynamics = c === null ? null : evenScore(c);
   const overall = combine(notes, [[timing, 0.75], [dynamics, 0.25]]);
