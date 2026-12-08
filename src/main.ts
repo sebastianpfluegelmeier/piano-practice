@@ -489,9 +489,10 @@ function listen() {
     play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
   mode = 'listen';
   syncButtons();
+  const listenEnd = soundEnd({ ...ex, totalBeats: oneBeats }, ex.events.slice(0, ex.baseEvents || undefined), ex.slots?.slice(0, ex.baseSlots || undefined));
   const tick = () => {
     const beat = (now() - p0) / (beatSec * 1000);
-    if (beat > oneBeats + 0.5) return stopAll();
+    if (beat > listenEnd + 0.5) return stopAll();
     if (beat >= 0) placeCursor(beat);
     raf = requestAnimationFrame(tick);
   };
@@ -583,6 +584,14 @@ function waitNote(m: number) {
 
 // ---------------------------------------------------------------- scored run
 
+/** Beat where the last note (or chord slot) stops sounding: a trailing rest is not waited out. */
+function soundEnd(ex: Exercise, events = ex.events, slots = ex.slots): number {
+  let end = 0;
+  for (const e of events) end = Math.max(end, e.beat + e.dur);
+  for (const sl of slots ?? []) end = Math.max(end, sl.beat + sl.dur);
+  return Math.min(ex.totalBeats, end || ex.totalBeats);
+}
+
 async function startRun(countInBars = 1) {
   if (!cur) return;
   stopAll();
@@ -595,7 +604,8 @@ async function startRun(countInBars = 1) {
   const beatSec = 60 / ex.bpm;
   const countIn = ex.beatsPerBar * countInBars;
   const t0 = ctx.currentTime + 0.35 + countIn * beatSec;
-  audio.clicks(t0, beatSec, -countIn, ex.totalBeats, ex.beatsPerBar);
+  const endBeat = soundEnd(ex);
+  audio.clicks(t0, beatSec, -countIn, Math.ceil(endBeat - 1e-6), ex.beatsPerBar);
   t0Perf = audio.perfAt(t0);
   startLagMonitor();
   played = [];
@@ -608,10 +618,11 @@ async function startRun(countInBars = 1) {
   const beatMs = beatSec * 1000;
   // Safety net: whatever the clocks say, stop after the expected wall-clock duration.
   const wallStart = now();
-  const wallEnd = wallStart + (0.35 * 1000 + (countIn + ex.totalBeats) * beatMs) + Math.max(1500, 2 * beatMs);
+  const wallEnd = wallStart + (0.35 * 1000 + (countIn + endBeat) * beatMs) + Math.max(1500, 2 * beatMs);
   if (Math.abs(t0Perf - (wallStart + 350 + countIn * beatMs)) > 1000) t0Perf = wallStart + 350 + countIn * beatMs;
   notesDuringRun = 0;
-  const endAt = Math.min(wallEnd, t0Perf + ex.totalBeats * beatMs + Math.max(600, beatMs));
+  // Short grace after the last note: enough for a late last note and its release, no dead beat.
+  const endAt = Math.min(wallEnd, t0Perf + endBeat * beatMs + 350 + 0.25 * beatMs);
   const tick = () => {
     const t = now();
     const beat = (t - t0Perf) / beatMs;

@@ -46,17 +46,37 @@ const WHOLE: Cell = C(0, 4, [[0, 4]]);
 export function rhythmLine(rng: Rng, tier: number, bars: number, bpb: number, basic = false): { off: number; dur: number; tuplet?: { n: number; span: number; group: number } }[] {
   const out: { off: number; dur: number; tuplet?: { n: number; span: number; group: number } }[] = [];
   let group = 0;
+  const pool = basic ? [...CELLS, WHOLE] : CELLS;
   for (let b = 0; b < bars; b++) {
-    let t = 0;
-    while (t < bpb) {
-      const room = bpb - t;
-      const opts = (basic ? [...CELLS, WHOLE] : CELLS).filter((c) => c.tier <= tier && c.span <= room && (c.span === 1 || t % 2 === 0));
-      const cell = weighted(rng, opts.map((c) => ({ item: c, w: c.tier === tier ? 3 : 1 })));
+    // Rests are part of the rhythm, but waiting is not practice: at most one beat of silence per
+    // bar, and the bar never starts with a full beat of rest (so gaps stay under two beats).
+    let bar: { cell: Cell; t: number }[] = [];
+    for (let attempt = 0; attempt < 30; attempt++) {
+      bar = [];
+      let t = 0;
+      let silence = 0;
+      while (t < bpb) {
+        const room = bpb - t;
+        const opts = pool.filter(
+          (c) =>
+            c.tier <= tier &&
+            c.span <= room &&
+            (c.span === 1 || t % 2 === 0) &&
+            !(t === 0 && c.notes.length === 0) &&
+            silence + c.span - c.notes.reduce((a, n) => a + n.dur, 0) <= 1 + 1e-9,
+        );
+        const cell = weighted(rng, opts.map((c) => ({ item: c, w: c.tier === tier ? 3 : 1 })));
+        silence += cell.span - cell.notes.reduce((a, n) => a + n.dur, 0);
+        bar.push({ cell, t });
+        t += cell.span;
+      }
+      if (silence <= 1 + 1e-9) break;
+    }
+    for (const { cell, t } of bar) {
       group++;
       for (const n of cell.notes) {
         out.push({ off: b * bpb + t + n.off, dur: n.dur, tuplet: cell.tuplet ? { n: cell.tuplet, span: cell.span, group } : undefined });
       }
-      t += cell.span;
     }
   }
   // Make sure the line starts and ends with something to play.
