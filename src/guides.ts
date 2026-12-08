@@ -225,10 +225,19 @@ function scaleFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
     <tbody>${row('RH', t.rh)}${row('LH', t.lh)}</tbody></table></div>`;
   const thumbs = (fs: number[]) => [...new Set(fs.slice(0, 7).map((f, i) => (f === 1 ? names[i] : null)).filter(Boolean))].join(' and ');
   const four = (fs: number[]) => names[fs.slice(0, 7).indexOf(4)];
+  // Over two octaves only the outer tonic can differ from the table's start finger (5 in white-key scales).
+  const twoOctaves = () => {
+    const parts: string[] = [];
+    if (t.rh[7] !== t.rh[0]) parts.push(`RH plays the top ${names[0]} with ${t.rh[7]} and the ${names[0]} in the middle with ${t.rh[0]}`);
+    if (t.lh[0] !== t.lh[7]) parts.push(`LH plays the bottom ${names[0]} with ${t.lh[0]} and the ${names[0]} in the middle with ${t.lh[7]}`);
+    return parts.length
+      ? `Over two octaves the pattern repeats; ${parts.join('; ')}.`
+      : `Over two octaves the pattern simply repeats, the ${names[0]} in the middle and at the ends included.`;
+  };
   const txt = ul([
     `<b>Right hand:</b> thumb on ${thumbs(t.rh)}; 4th finger on ${four(t.rh)}.`,
     `<b>Left hand:</b> thumb on ${thumbs(t.lh)}; 4th finger on ${four(t.lh)}.`,
-    'Over two octaves the pattern simply repeats; only the very top (RH) and very bottom (LH) note may use 5.',
+    twoOctaves(),
   ]);
   const mk = (hand: Hand) => {
     const fs = hand === 'R' ? t.rh : t.lh;
