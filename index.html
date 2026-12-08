@@ -22,6 +22,7 @@
     <header class="topbar">
       <h1>Piano Practice</h1>
       <div class="topbar-actions">
+        <div class="user-ctl" id="user-ctl"></div>
         <button class="quiet-button midi-pill" id="midi-pill" type="button"><span class="midi-dot"></span><span id="midi-label">Connecting MIDI…</span></button>
       </div>
     </header>
@@ -33,7 +34,7 @@
     <section class="view" id="view-practice"><p class="empty">Loading…</p></section>
     <section class="view" id="view-progress" hidden></section>
     <section class="view" id="view-settings" hidden></section>
-    <p class="footnote">Runs and progress are saved in this browser. Export them from Progress.</p>
+    <p class="footnote">Runs and progress are saved in this browser, per player. Export them from Progress.</p>
   </main>
   <script type="module" src="/src/main.ts"></script>
 </body>

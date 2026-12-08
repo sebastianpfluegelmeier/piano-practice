@@ -26,6 +26,16 @@ Every exercise is 1, 2, 4, 8 or 16 bars long; repetitions are 1×, 2× or 4×. C
 
 Each run repeats short patterns back to back (up to 4×, about 30 seconds per run); exercises that already repeat a figure internally (trills, thumb-under, rotation, independence, slurs, thirds, ricochet) are played once. Each exercise is time-boxed to about 3 minutes in total (Settings → Time per exercise); if it isn't mastered by then it comes back tomorrow. The score shows one pass with repeat signs. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
 
+## Players and starting levels
+
+Several players can share one device; each has their own levels, exercises, runs and practice settings (MIDI, latency, sound and theme are per device). The top bar shows the current player (a dropdown once there are several) and a **+** to add one. Players can be renamed and deleted (type "delete" to confirm) in Settings → Players. The export contains every player.
+
+A new player picks where to start. These are starting points on one path, not separate modes:
+
+- **Beginner**: a foundation track. Whole, half and quarter notes only, C major (no sharps or flats), both hands between C3 and about C5, 60–80 BPM, one hand at a time at first. Starts with rhythm tunes, scales and two-chord sequences; coordination, arpeggios and progressions unlock after 3, 6 and 9 masteries. After 15 mastered beginner exercises the player moves on to the intermediate exercises.
+- **Intermediate**: the normal track below (the original starting point). It counts as advanced once every type is unlocked.
+- **Advanced**: everything unlocked, starts at stage 3 of every type (more keys, hands together, staccato and dynamics), levels start at 3.0.
+
 ## What comes next
 
 - **Blocks of 3** exercises from one type; blocks rotate technique → harmony → rhythm/coordination.

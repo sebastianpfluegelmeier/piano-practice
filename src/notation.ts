@@ -117,7 +117,10 @@ function buildVoice(
     if (showFingers && e0.finger && g.evs.length === 1) {
       const a = new Annotation(String(e0.finger));
       a.setFont('Academico', 11);
-      a.setVerticalJustification(hand === 'R' && voice === 0 ? 'top' : 'bottom');
+      const top = hand === 'R' && voice === 0;
+      a.setVerticalJustification(top ? 'top' : 'bottom');
+      // Stemless (whole) notes: put the number where a stem tip would be, clear of the staff lines.
+      if (!sn.hasStem()) a.setYShift(top ? -26 : 26);
       sn.addModifier(a, 0);
     }
   };

@@ -235,9 +235,16 @@ function bassRoot(root: Pitch): Pitch {
 }
 
 /** Voice a chord, moving as little as possible from the previous voicing. */
-export function voice(root: Pitch, q: Quality, style: VoicingStyle, prev: Voicing | null, opts: { inversion?: number } = {}): Voicing {
+export function voice(root: Pitch, q: Quality, style: VoicingStyle, prev: Voicing | null, opts: { inversion?: number; basic?: boolean } = {}): Voicing {
   const def = QUALITIES[q];
   const prevRh = prev ? prev.rh.map(midiOf) : null;
+  if (opts.basic && style === 'triad') {
+    // Beginners: bass between C3 and B3, right hand around middle C (root position C4–E5).
+    const bass3 = { ...root, octave: 3 };
+    const tones = def.tones.slice(0, 3);
+    const forms = [inversions(tones)[(opts.inversion ?? 0) % 3]];
+    return { lh: [bass3], rh: choose(candidates(root, forms, 60, 77), prevRh, 65) };
+  }
   const bass = bassRoot(root);
   switch (style) {
     case 'triad': {

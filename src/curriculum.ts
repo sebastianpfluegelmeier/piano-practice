@@ -2,8 +2,8 @@
 // spaced review of mastered items, gradual unlocking and staged variants.
 import type { Exercise, FamilyId, RunScores } from './types';
 import { FAMILIES, familyById, generate, retempo, buildExercise } from './engine';
-import { keyId, type Key } from './theory';
-import { keyWeightFn, ratingOf, targetDifficulty, type SkillState } from './skill';
+import { keyId, makeKey, type Key } from './theory';
+import { keyWeightFn, ratingOf, targetDifficulty, INITIAL_RATING, type SkillState } from './skill';
 import type { Rng } from './rng';
 
 export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm'];
@@ -32,6 +32,33 @@ export const ITEM_SECONDS = 180;
 /** Most difficulty tempo may contribute (≈ 1.4× the family's reference speed). */
 export const MAX_TEMPO_PART = 0.8;
 export const REVIEW_DAYS = [1, 3, 7, 14, 30];
+
+// ---------------------------------------------------------------- starting levels
+
+/**
+ * Where a player starts. Beginner is a foundation track (C major, whole/half/quarter notes,
+ * C3–C5) that graduates into the normal track; intermediate is the normal track from the start;
+ * advanced starts with everything unlocked and later stages. Intermediate turns into advanced
+ * once every exercise type is unlocked.
+ */
+export type Entry = 'beginner' | 'intermediate' | 'advanced';
+export interface Profile {
+  entry: Entry;
+  graduatedAt?: number;
+}
+export const ENTRY_NAMES: Record<Entry, string> = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' };
+export const BEGINNER_START: FamilyId[] = ['rhythm', 'scale', 'chords'];
+export const BEGINNER_UNLOCK: FamilyId[] = ['coordination', 'arpeggio', 'progression'];
+/** Mastered beginner exercises before moving on to the normal (intermediate) track. */
+export const GRADUATE_AFTER = 15;
+/** Advanced players start as if they had mastered this many exercises of every type. */
+export const ADVANCED_BONUS = 4;
+/** Starting level per type, by entry. */
+export const INITIAL_BY_ENTRY: Record<Entry, number> = { beginner: 0.8, intermediate: INITIAL_RATING, advanced: 3.0 };
+/** Level of untouched types right after the beginner track. */
+export const GRADUATE_RATING = 1.7;
+/** Beginner tempo ceiling by stage (whole, half and quarter notes only). */
+export const BASIC_MAX_BPM = [66, 72, 80];
 const DAY = 86_400_000;
 
 export interface Item {
@@ -50,6 +77,7 @@ export interface Item {
   attempts: number; // runs in the current learning phase
   bestScore: number;
   sig?: string; // content fingerprint, see signature()
+  basic?: boolean; // beginner-track exercise
   rough?: number; // rough runs in a row at the current tempo
   timeSpent?: number; // seconds played in the current visit
   lastChance?: boolean;
@@ -80,30 +108,81 @@ export interface Session {
 export interface Library {
   items: Item[];
   session: Session;
+  profile?: Profile; // missing = intermediate (data from before starting levels existed)
 }
 
-export function emptyLibrary(): Library {
-  return { items: [], session: { block: null, blocksDone: 0 } };
+export function emptyLibrary(entry: Entry = 'intermediate'): Library {
+  return { items: [], session: { block: null, blocksDone: 0 }, profile: { entry } };
 }
+
+export const entryOf = (lib: Library): Entry => lib.profile?.entry ?? 'intermediate';
+/** Still on the beginner foundation track. */
+export const isFoundation = (lib: Library) => entryOf(lib) === 'beginner' && !lib.profile?.graduatedAt;
 
 // ---------------------------------------------------------------- unlocking
 
-export function masteredCount(lib: Library, f?: FamilyId): number {
-  return lib.items.filter((i) => i.masteredAt !== undefined && (!f || i.family === f)).length;
+/** Mastered items; basic = true counts only beginner items, false only normal ones. */
+export function masteredCount(lib: Library, f?: FamilyId, basic?: boolean): number {
+  return lib.items.filter((i) => i.masteredAt !== undefined && (!f || i.family === f) && (basic === undefined || !!i.basic === basic)).length;
+}
+
+/** Masteries of the current track that drive stages (advanced players start ahead). */
+export function stageMastered(lib: Library, f: FamilyId): number {
+  if (isFoundation(lib)) return masteredCount(lib, f, true);
+  return masteredCount(lib, f, false) + (entryOf(lib) === 'advanced' ? ADVANCED_BONUS : 0);
+}
+
+/** Unlocks in the current track: [list, number unlocked so far]. */
+function track(lib: Library): { start: FamilyId[]; order: FamilyId[]; n: number; total: number } {
+  if (isFoundation(lib)) {
+    const total = masteredCount(lib, undefined, true);
+    return { start: BEGINNER_START, order: BEGINNER_UNLOCK, n: Math.floor(total / UNLOCK_EVERY), total };
+  }
+  const total = masteredCount(lib, undefined, false);
+  // After the beginner track, its types stay unlocked (they are the first unlocks of the normal track).
+  const head = lib.profile?.graduatedAt ? BEGINNER_UNLOCK.length : 0;
+  return { start: START_FAMILIES, order: UNLOCK_ORDER, n: head + Math.floor(total / UNLOCK_EVERY), total: total + head * UNLOCK_EVERY };
 }
 
 export function unlockedFamilies(lib: Library, unlockAll: boolean): FamilyId[] {
-  if (unlockAll) return FAMILIES.map((f) => f.id);
-  const n = Math.floor(masteredCount(lib) / UNLOCK_EVERY);
-  return [...START_FAMILIES, ...UNLOCK_ORDER.slice(0, n)];
+  const t = track(lib);
+  if (isFoundation(lib)) return unlockAll ? [...t.start, ...t.order] : [...t.start, ...t.order.slice(0, t.n)];
+  if (unlockAll || entryOf(lib) === 'advanced') return FAMILIES.map((f) => f.id);
+  return [...t.start, ...t.order.slice(0, t.n)];
 }
 
 /** How many more masteries until the next family unlocks, and which one. */
 export function nextUnlock(lib: Library): { family: FamilyId; remaining: number } | null {
-  const total = masteredCount(lib);
-  const n = Math.floor(total / UNLOCK_EVERY);
-  if (n >= UNLOCK_ORDER.length) return null;
-  return { family: UNLOCK_ORDER[n], remaining: UNLOCK_EVERY * (n + 1) - total };
+  if (!isFoundation(lib) && entryOf(lib) === 'advanced') return null;
+  const t = track(lib);
+  if (t.n >= t.order.length) return null;
+  return { family: t.order[t.n], remaining: UNLOCK_EVERY * (t.n + 1) - t.total };
+}
+
+/** Where the player is now: beginner track, intermediate, or advanced (everything unlocked). */
+export function phaseOf(lib: Library): Entry {
+  if (isFoundation(lib)) return 'beginner';
+  if (entryOf(lib) === 'advanced') return 'advanced';
+  return unlockedFamilies(lib, false).length >= FAMILIES.length ? 'advanced' : 'intermediate';
+}
+
+/** Mastered beginner exercises still needed before the normal track (null when not a beginner). */
+export function graduationLeft(lib: Library): number | null {
+  if (!isFoundation(lib)) return null;
+  return Math.max(0, GRADUATE_AFTER - masteredCount(lib, undefined, true));
+}
+
+/** Move a beginner on to the normal track once enough is mastered. Returns true when it happened. */
+export function maybeGraduate(lib: Library, skill: SkillState, now = Date.now()): boolean {
+  if (graduationLeft(lib) !== 0) return false;
+  lib.profile = { entry: 'beginner', graduatedAt: now };
+  // Untouched types start a little below a fresh intermediate player; played ones keep their level.
+  skill.initial = GRADUATE_RATING;
+  for (const f of FAMILIES) if (skill.ratings[f.id] !== undefined) skill.ratings[f.id] = Math.max(skill.ratings[f.id]!, GRADUATE_RATING);
+  // The next block is planned from the new track.
+  const b = lib.session.block;
+  if (b) b.slots = b.slots.map((id, i) => (i <= b.index ? id : null));
+  return true;
 }
 
 export function available(lib: Library, enabled: FamilyId[], unlockAll: boolean): FamilyId[] {
@@ -196,6 +275,44 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
   return true;
 }
 
+// ---------------------------------------------------------------- beginner variants
+
+const C_MAJOR = makeKey('C', 'major');
+function hashOf(p: unknown): number {
+  const str = JSON.stringify(p);
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
+  return h;
+}
+
+/**
+ * Turn a random variant into its beginner version: C major (no sharps or flats), whole, half
+ * and quarter notes only, both hands between C3 and C5, one hand at a time on the first stage.
+ */
+export function basicParams(f: FamilyId, p: any, st: number): any {
+  const h = hashOf(p);
+  const pickH = <T,>(xs: T[], shift = 0): T => xs[(h >>> shift) % xs.length];
+  const hands = st < 1 ? (['R', 'L'] as const) : (['R', 'L', 'parallel'] as const);
+  const count = st < 1 ? 2 : st < 2 ? pickH([2, 3], 5) : pickH([2, 3, 4], 5);
+  const perBar = st < 1 ? 1 : p.perBar;
+  switch (f) {
+    case 'scale':
+      return { key: C_MAJOR, pattern: pickH([...hands]), octaves: 1, art: 'legato', dyn: 'even', sub: pickH([0.5, 1], 3), basic: true };
+    case 'arpeggio':
+      return { key: C_MAJOR, chord: 'maj', grouping: 1, hands: pickH([...hands]), octaves: 1, basic: true };
+    case 'rhythm':
+      return { ...p, tier: 0, poly: 'none', melody: true, key: C_MAJOR, lhPulse: st >= 1 && !!p.lhPulse, basic: true };
+    case 'coordination':
+      return { ...p, key: C_MAJOR, lh: st < 1 ? 'block' : pickH(['block', 'rootFifth']), rhTier: 0, contrast: false, basic: true };
+    case 'chords':
+      return { ...p, tier: 1, count, key: C_MAJOR, style: 'triad', inversion: 'root', perBar, free: false, basic: true };
+    case 'progression':
+      return { ...p, key: C_MAJOR, level: 1, style: 'triad', length: count, perBar, comp: false, free: false, basic: true };
+    default:
+      return p;
+  }
+}
+
 // ---------------------------------------------------------------- items
 
 /** Fingerprint of what you actually play (notes, rhythm, chords), ignoring tempo. */
@@ -215,32 +332,46 @@ export const AVOID_RECENT = 8;
 
 export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, seed: number): Item {
   const fam = familyById(f);
-  const m = masteredCount(lib, f);
+  const basic = isFoundation(lib);
+  const m = stageMastered(lib, f);
   const target = targetDifficulty(skill, f, rng);
   // Never hand out an exercise identical to a recent one of this type (or the one just played):
   // try other random variants until the notes differ.
-  const recent = new Set(
-    lib.items
-      .filter((i) => i.family === f)
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .slice(0, AVOID_RECENT)
-      .map((i) => {
-        if (i.sig) return i.sig;
-        try {
-          return signature(exerciseOf(i));
-        } catch {
-          return '';
-        }
-      })
-      .filter(Boolean),
-  );
-  const fresh = (p: any) => !recent.size || !recent.has(signature(buildExercise(fam, p, 60, seed)));
-  let g = generate(fam, target, seed, keyWeightFn(skill, f), (p) => gate(f, p, m) && fresh(p), MAX_TEMPO_PART, (p) => fitStage(f, p, m));
+  const recentItems = lib.items.filter((i) => i.family === f).sort((a, b) => b.createdAt - a.createdAt);
+  const sigOf = (i: Item) => {
+    if (i.sig) return i.sig;
+    try {
+      return signature(exerciseOf(i));
+    } catch {
+      return '';
+    }
+  };
+  const recent = new Set(recentItems.slice(0, AVOID_RECENT).map(sigOf).filter(Boolean));
+  const last = recentItems.length ? sigOf(recentItems[0]) : '';
+  const sigP = (p: any) => signature(buildExercise(fam, p, 60, seed));
+  const fresh = (p: any) => !recent.size || !recent.has(sigP(p));
+  // Beginner variants are made by basicParams (hard limits); normal ones are gated by stage.
+  const adjust = basic ? (p: any) => basicParams(f, p, stageOf(m)) : (p: any) => fitStage(f, p, m);
+  const kw = keyWeightFn(skill, f);
+  let g = generate(fam, target, seed, kw, (p) => (basic || gate(f, p, m)) && fresh(p), MAX_TEMPO_PART, adjust);
   if (recent.has(signature(g.exercise))) {
-    // Nothing new within the stage: allow any variant of the type rather than a repeat.
-    g = generate(fam, target, seed, keyWeightFn(skill, f), fresh, MAX_TEMPO_PART, (p) => fitStage(f, p, m));
+    // Nothing new within the stage. Normal track: allow any variant of the type rather than a repeat.
+    // Beginner track: the set of variants is small, so only the one just played is avoided.
+    g = basic
+      ? generate(fam, target, seed, kw, (p) => !last || sigP(p) !== last, MAX_TEMPO_PART, adjust)
+      : generate(fam, target, seed, kw, fresh, MAX_TEMPO_PART, adjust);
   }
-  const ex = g.exercise;
+  let ex = g.exercise;
+  let difficulty = ex.difficulty;
+  if (basic) {
+    const st = stageOf(m);
+    const cap = BASIC_MAX_BPM[Math.min(BASIC_MAX_BPM.length - 1, st)];
+    if (ex.bpm > cap) ex = buildExercise(fam, g.params, cap, seed);
+    // The tempo formula is tuned for eighths and faster; slow beginner material would come out
+    // below zero. Beginner difficulty instead grows with the stage and the structure (≈ 0.6–1.8),
+    // leading up to where intermediate exercises start.
+    difficulty = Math.round((0.3 + 0.35 * Math.min(3, st) + 0.4 * ex.structural) * 100) / 100;
+  }
   const start = Math.max(fam.tempo.min, Math.round((ex.bpm * START_TEMPO) / 2) * 2);
   return {
     id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`,
@@ -252,12 +383,13 @@ export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, 
     keyId: keyId(ex.key),
     targetBpm: ex.bpm,
     bpm: start,
-    difficulty: ex.difficulty,
+    difficulty,
     status: 'learning',
     streak: 0,
     attempts: 0,
     bestScore: 0,
     sig: signature(ex),
+    basic: basic || undefined,
     createdAt: Date.now(),
     intervalIdx: 0,
     reviews: 0,

@@ -117,4 +117,5 @@ export interface RunRecord {
   itemId?: string;
   outcome?: string;
   review?: boolean;
+  user?: string; // player id; missing = the first player
 }

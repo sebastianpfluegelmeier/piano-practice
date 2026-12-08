@@ -40,14 +40,17 @@ export const CELLS: Cell[] = [
 ];
 
 /** Fill `bars` bars of `bpb` beats with cells up to `tier`, favouring cells of that tier. */
-export function rhythmLine(rng: Rng, tier: number, bars: number, bpb: number): { off: number; dur: number; tuplet?: { n: number; span: number; group: number } }[] {
+/** Whole-note cell, only for beginner (basic) exercises. */
+const WHOLE: Cell = C(0, 4, [[0, 4]]);
+
+export function rhythmLine(rng: Rng, tier: number, bars: number, bpb: number, basic = false): { off: number; dur: number; tuplet?: { n: number; span: number; group: number } }[] {
   const out: { off: number; dur: number; tuplet?: { n: number; span: number; group: number } }[] = [];
   let group = 0;
   for (let b = 0; b < bars; b++) {
     let t = 0;
     while (t < bpb) {
       const room = bpb - t;
-      const opts = CELLS.filter((c) => c.tier <= tier && c.span <= room && (c.span === 1 || t % 2 === 0));
+      const opts = (basic ? [...CELLS, WHOLE] : CELLS).filter((c) => c.tier <= tier && c.span <= room && (c.span === 1 || t % 2 === 0));
       const cell = weighted(rng, opts.map((c) => ({ item: c, w: c.tier === tier ? 3 : 1 })));
       group++;
       for (const n of cell.notes) {
@@ -65,9 +68,9 @@ export function rhythmLine(rng: Rng, tier: number, bars: number, bpb: number): {
  * Phrase-shaped rhythm: bars follow an A A B A form (A A B for three bars), so the line
  * repeats like a real tune instead of changing every bar.
  */
-export function rhythmForm(rng: Rng, tier: number, bars: number, bpb: number): ReturnType<typeof rhythmLine> {
-  const a = rhythmLine(rng, tier, 1, bpb);
-  const b = rhythmLine(rng, tier, 1, bpb);
+export function rhythmForm(rng: Rng, tier: number, bars: number, bpb: number, basic = false): ReturnType<typeof rhythmLine> {
+  const a = rhythmLine(rng, tier, 1, bpb, basic);
+  const b = rhythmLine(rng, tier, 1, bpb, basic);
   const form = bars === 4 ? [a, a, b, a] : bars === 3 ? [a, a, b] : Array.from({ length: bars }, (_, i) => (i % 4 === 2 ? b : a));
   return form.flatMap((bar, i) =>
     bar.map((n) => ({ ...n, off: n.off + i * bpb, tuplet: n.tuplet ? { ...n.tuplet, group: n.tuplet.group + 1000 * i } : undefined })),
@@ -120,6 +123,7 @@ interface RhythmP {
   seed: number;
   key?: Key;
   melody?: boolean; // five-finger tune instead of a single key
+  basic?: boolean; // beginner: whole, half and quarter notes only
 }
 
 export const rhythm: Family<RhythmP> = {
@@ -166,7 +170,7 @@ export const rhythm: Family<RhythmP> = {
         for (let i = 0; i < l; i++) seq.add('L', lhP, beat + i / l, 1 / l, { tuplet: tL });
       }
     } else {
-      const line = rhythmForm(rng, p.tier, bars, 4);
+      const line = rhythmForm(rng, p.tier, bars, 4, !!p.basic);
       // Harmony: a four-bar I–IV–V–I style plan. The right-hand note stays the same for a whole
       // bar (or half bar) and is always a tone of the current chord, so it sounds like a tune.
       const plan = PLANS[Math.floor(rng() * PLANS.length)];
@@ -217,7 +221,7 @@ export const rhythm: Family<RhythmP> = {
           : p.melody
             ? 'Hand in five-finger position: one finger per key, the hand does not move. The note stays the same for a bar or half bar; read the rhythm, then the note changes.'
             : 'Play the rhythm on the written key. Rests are part of the rhythm: release on time.',
-      params: { tier: p.tier, lhPulse: p.lhPulse, poly: p.poly, seed: p.seed, melody: !!p.melody },
+      params: { tier: p.tier, lhPulse: p.lhPulse, poly: p.poly, seed: p.seed, melody: !!p.melody, basic: !!p.basic },
       key,
       beatsPerBar: 4,
       totalBeats: bars * 4,
@@ -230,7 +234,7 @@ export const rhythm: Family<RhythmP> = {
 // ---------------------------------------------------------------- Coordination
 
 type LhPattern = 'block' | 'rootFifth' | 'alberti' | 'broken' | 'stride' | 'waltz';
-interface CoordP { key: Key; lh: LhPattern; rhTier: 0 | 1 | 2 | 3; contrast: boolean; seed: number }
+interface CoordP { key: Key; lh: LhPattern; rhTier: 0 | 1 | 2 | 3; contrast: boolean; seed: number; basic?: boolean }
 
 const LH_D: Record<LhPattern, number> = { block: 0, rootFifth: 0.2, alberti: 0.6, broken: 0.6, stride: 1.2, waltz: 0.3 };
 const LH_DENS: Record<LhPattern, number> = { block: 1, rootFifth: 1.5, alberti: 2, broken: 2, stride: 2.5, waltz: 1.5 };
@@ -260,7 +264,9 @@ export const coordination: Family<CoordP> = {
     const seq = new Seq();
     const bpb = p.lh === 'waltz' ? 3 : 4;
     const bars = 4;
-    const prog = rng() < 0.5 ? [0, 3, 4, 0] : [0, 5, 3, 4];
+    const coin = rng();
+    // Beginners: I–IV–V–I only, so the left hand stays between C3 and D4.
+    const prog = p.basic || coin < 0.5 ? [0, 3, 4, 0] : [0, 5, 3, 4];
     const scaleP = (d: number, o: number): Pitch => scaleDegree(p.key.tonic, 'major', d, o);
     const triad = (d: number, o: number) => [scaleP(d, o), scaleP(d + 2, o), scaleP(d + 4, o)];
     const lhArt = p.contrast ? ('legato' as const) : undefined;
@@ -283,7 +289,7 @@ export const coordination: Family<CoordP> = {
       }
     });
     // RH melody: rhythm cells, random walk, chord tones on strong onsets, ending on the tonic.
-    const line = rhythmForm(rng, p.rhTier, bars - 1, bpb);
+    const line = rhythmForm(rng, p.rhTier, bars - 1, bpb, !!p.basic);
     const tups = new Map<number, { id: number; n: number; span: number }>();
     // Melody: chord tones on the beats, steps (passing notes) in between, within an octave.
     let cur = weighted(rng, [{ item: 2, w: 1 }, { item: 4, w: 1 }, { item: 7, w: 1 }]);
@@ -317,7 +323,7 @@ export const coordination: Family<CoordP> = {
       instructions: p.contrast
         ? 'Left hand smooth and connected, right hand short and detached. Keep the two touches apart.'
         : 'Keep the left-hand pattern steady and quieter; let the melody sing on top.',
-      params: { lh: p.lh, rhTier: p.rhTier, contrast: p.contrast, seed: p.seed },
+      params: { lh: p.lh, rhTier: p.rhTier, contrast: p.contrast, seed: p.seed, basic: !!p.basic },
       key: p.key,
       beatsPerBar: bpb,
       totalBeats: bars * bpb,

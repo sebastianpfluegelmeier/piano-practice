@@ -7,11 +7,12 @@ import { guideHtml } from './guides';
 import { FAMILIES, familyById, autoReps, withRepeats } from './engine';
 import type { Family } from './families/common';
 import { scoreRun, MISTAKE_WEIGHT, type ScoreOutput } from './scoring';
-import { noteRun, applyOutcome, ratingOf, type SkillState } from './skill';
+import { noteRun, applyOutcome, ratingOf, emptySkill, type SkillState } from './skill';
 import {
-  type Library, type Item, type Step, available, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
-  planBlock, unlockedFamilies, nextUnlock, masteredCount, stageOf, CLEAN_NEEDED, REVIEW_DAYS,
-  MAX_ATTEMPTS, MAX_ATTEMPTS_SHORT, SHORT_RUN_SECONDS,
+  type Library, type Item, type Step, available, emptyLibrary, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
+  planBlock, unlockedFamilies, nextUnlock, masteredCount, stageOf, stageMastered, CLEAN_NEEDED, REVIEW_DAYS,
+  MAX_ATTEMPTS, MAX_ATTEMPTS_SHORT, SHORT_RUN_SECONDS, maybeGraduate, graduationLeft, phaseOf,
+  ENTRY_NAMES, INITIAL_BY_ENTRY, GRADUATE_AFTER, type Entry,
 } from './curriculum';
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
@@ -28,6 +29,8 @@ const now = () => performance.now();
 // ---------------------------------------------------------------- state
 
 let settings: store.Settings = store.DEFAULT_SETTINGS;
+let users: store.Users;
+const uid = () => users.current;
 let skill: SkillState;
 let lib: Library;
 let item: Item | null = null;
@@ -231,7 +234,7 @@ function feedback(text: string, kind: '' | 'success' | 'error' = '') {
 const fams = () => available(lib, settings.enabled, settings.unlockAll);
 
 async function saveLib() {
-  await store.setKV('library', lib);
+  await store.saveLibrary(lib, uid());
 }
 
 /** Show the item of the current block slot (creating blocks/items as needed). */
@@ -661,7 +664,10 @@ async function finishRun() {
     ({ before, after } = applyOutcome(skill, family.id, it.difficulty, step.ratingOutcome, wasReview ? 0.3 : 0.6));
   }
   const unlockedNow = unlockedFamilies(lib, settings.unlockAll);
-  if (unlockedNow.length > unlockedBefore) {
+  if (maybeGraduate(lib, skill)) {
+    step.message += ` That was your ${GRADUATE_AFTER}th mastered beginner exercise: you move on to the intermediate exercises (eighth notes, more keys, more exercise types).`;
+    renderUserCtl();
+  } else if (unlockedNow.length > unlockedBefore) {
     step.message += ` New exercise type unlocked: ${familyById(unlockedNow[unlockedNow.length - 1]).name}.`;
   }
   const rec: RunRecord = {
@@ -674,13 +680,14 @@ async function finishRun() {
     bpm: ex.bpm,
     seed: ex.seed,
     params: ex.params,
-    difficulty: Math.round(ex.difficulty * 100) / 100,
+    difficulty: Math.round((it.basic ? it.difficulty : ex.difficulty) * 100) / 100,
     ratingBefore: before,
     ratingAfter: after,
     scores: out.scores,
     itemId: it.id,
     outcome: step.outcome,
     review: wasReview,
+    user: uid(),
   };
   runs.push(rec);
   mode = 'result';
@@ -690,7 +697,7 @@ async function finishRun() {
   showResults(out, before, after, step);
   updateLevelPanel();
   await store.addRun(rec);
-  await store.setKV('skill', skill);
+  await store.saveSkill(skill, uid());
   await saveLib();
 }
 
@@ -846,6 +853,7 @@ function renderProgress() {
   el.innerHTML = `
     <section class="panel">
       <h2>Your levels</h2>
+      <p class="lead"><b>${esc(currentName())}</b> · ${phaseText()}</p>
       <p class="lead">Each exercise type has its own level. Exercises are aimed slightly above it and repeated until you play them clean twice at full tempo. ${nu ? `Next unlock: <b>${esc(familyById(nu.family).name)}</b> after ${nu.remaining} more mastered exercise${nu.remaining === 1 ? '' : 's'}.` : ''}</p>
       <div class="fam-grid">
         ${fams
@@ -854,7 +862,7 @@ function renderProgress() {
             const last = skill.lastPlayed[f.id];
             const locked = !unlocked.includes(f.id);
             return `<button class="fam${f.id === selectedFamily ? ' selected' : ''}${locked ? ' locked' : ''}" data-fam="${f.id}" type="button">
-              <div class="cat">${esc(f.category)}${locked ? ' · locked' : settings.enabled.includes(f.id) ? ` · stage ${stageOf(masteredCount(lib, f.id)) + 1}` : ' · off'}</div>
+              <div class="cat">${esc(f.category)}${locked ? ' · locked' : settings.enabled.includes(f.id) ? ` · stage ${stageOf(stageMastered(lib, f.id)) + 1}` : ' · off'}</div>
               <div class="name"><span>${esc(f.name)}</span><span class="lvl">${fmtLevel(r)}</span></div>
               <div class="bar"><i style="width:${Math.min(100, r * 10)}%"></i></div>
               <div class="meta">${masteredCount(lib, f.id)} mastered · ${skill.runs[f.id] ?? 0} runs${last ? ` · ${new Date(last).toLocaleDateString()}` : ''}</div>
@@ -903,7 +911,7 @@ function renderProgress() {
     </section>
     <section class="panel">
       <h2>Backup</h2>
-      <p class="lead">${runs.length} runs stored in this browser. Export to a JSON file to keep them safe or move them to another device.</p>
+      <p class="lead">${runs.length} runs of ${esc(currentName())} stored in this browser. The export contains every player. Importing an export replaces all players; an older export (from before players existed) replaces only the current player.</p>
       <div class="row">
         <button class="quiet-button" id="export-btn" type="button">Export JSON</button>
         <button class="quiet-button" id="copy-btn" type="button">Copy JSON</button>
@@ -920,7 +928,7 @@ function renderProgress() {
     practiseFamily(selectedFamily!);
   };
   $('#export-btn').onclick = async () => {
-    const data = await store.exportAll(settings, skill, lib);
+    const data = await store.exportAll(settings, users);
     const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -932,7 +940,7 @@ function renderProgress() {
     $('#backup-msg').textContent = 'Export started. If nothing downloads, use Copy JSON.';
   };
   $('#copy-btn').onclick = async () => {
-    const data = await store.exportAll(settings, skill, lib);
+    const data = await store.exportAll(settings, users);
     try {
       await navigator.clipboard.writeText(JSON.stringify(data));
       $('#backup-msg').textContent = 'Copied to the clipboard.';
@@ -945,14 +953,170 @@ function renderProgress() {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
-      await store.importAll(data);
+      const what = await store.importAll(data, users);
       await loadState();
+      renderUserCtl();
       loadCurrent();
-      $('#backup-msg').textContent = `Imported ${runs.length} runs.`;
       renderProgress();
+      $('#backup-msg').textContent = `Imported ${what}.`;
     } catch (err) {
       $('#backup-msg').textContent = `Import failed: ${String((err as Error).message ?? err)}`;
     }
+  };
+}
+
+// ---------------------------------------------------------------- players
+
+const currentName = () => users.list.find((u) => u.id === uid())?.name ?? 'Player';
+
+/** "Beginner · 7 more mastered exercises until intermediate" and similar. */
+function phaseText(): string {
+  const ph = phaseOf(lib);
+  const left = graduationLeft(lib);
+  if (left !== null) {
+    return `${ENTRY_NAMES.beginner}: whole, half and quarter notes in C major, around middle C. ${left} more mastered exercise${left === 1 ? '' : 's'} until the intermediate exercises.`;
+  }
+  if (ph === 'advanced') return `${ENTRY_NAMES.advanced}: all exercise types, later stages.`;
+  return `${ENTRY_NAMES.intermediate}: becomes advanced once every exercise type is unlocked.`;
+}
+
+const PERSON_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="6.5" r="3.5" fill="currentColor"/><path d="M3 18c0-4 3.2-6.5 7-6.5s7 2.5 7 6.5z" fill="currentColor"/></svg>';
+
+/** Player switcher in the top bar: name (one player) or a dropdown (several), plus "new player". */
+function renderUserCtl() {
+  const el = $('#user-ctl');
+  if (!el || !users) return;
+  const many = users.list.length > 1;
+  el.innerHTML = `${
+    many
+      ? `<label class="user-select" title="Current player">${PERSON_ICON}<select id="user-sel" aria-label="Current player">${users.list
+          .map((u) => `<option value="${esc(u.id)}"${u.id === uid() ? ' selected' : ''}>${esc(u.name)}</option>`)
+          .join('')}</select></label>`
+      : `<button class="quiet-button user-btn" id="user-btn" type="button" title="Current player">${PERSON_ICON}<span>${esc(currentName())}</span></button>`
+  }<button class="quiet-button user-new" id="user-new" type="button" title="New player" aria-label="New player">+</button>`;
+  const sel = document.getElementById('user-sel') as HTMLSelectElement | null;
+  if (sel) sel.onchange = () => void switchUser(sel.value);
+  const btn = document.getElementById('user-btn');
+  if (btn) btn.onclick = () => openUsers();
+  $('#user-new').onclick = () => openUsers(true);
+}
+
+function openUsers(newUser = false) {
+  showView('settings');
+  const target = document.getElementById(newUser ? 'nu-form' : 'users-panel');
+  target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (newUser) (document.getElementById('nu-name') as HTMLInputElement | null)?.focus({ preventScroll: true });
+}
+
+async function switchUser(id: string) {
+  if (id === uid()) return;
+  stopAll();
+  await saveLib();
+  users.current = id;
+  await store.saveUsers(users);
+  await loadState();
+  selectedFamily = null;
+  renderUserCtl();
+  loadCurrent(`Hi ${currentName()}. Continuing where you left off.`);
+  if (!$('#view-settings').hidden) renderSettings();
+  if (!$('#view-progress').hidden) renderProgress();
+}
+
+const ENTRY_HELP: Record<Entry, string> = {
+  beginner: 'Starting from zero: whole, half and quarter notes, C major only (no sharps or flats), both hands around middle C, slow tempos, one hand at a time at first. Moves on to the intermediate exercises after 15 mastered exercises.',
+  intermediate: 'Some playing experience: eighth notes from the start, keys open up along the circle of fifths, exercise types unlock gradually. Becomes advanced once everything is unlocked.',
+  advanced: 'About a year of playing or more: every exercise type unlocked, more keys, hands together and faster tempos from the start.',
+};
+
+function usersPanel(): string {
+  const many = users.list.length > 1;
+  return `
+    <section class="panel" id="users-panel">
+      <h2>Players</h2>
+      <p class="lead">Each player has their own levels, exercises, runs and practice settings. MIDI, latency, sound and theme are shared on this device.</p>
+      <div class="form-grid">
+        <div class="field"><span>Current player</span>
+          <div class="row"><input class="text-input" id="u-name" type="text" maxlength="40" value="${esc(currentName())}" aria-label="Player name">
+          <button class="quiet-button" id="u-rename" type="button">Rename</button></div>
+          <small>${phaseText()}</small>
+        </div>
+        <div class="field"><span>Delete player</span>
+          ${
+            many
+              ? `<div class="row"><input class="text-input" id="u-del-confirm" type="text" autocomplete="off" autocapitalize="off" placeholder="Type delete" aria-label="Type delete to confirm">
+                 <button class="quiet-button danger-button" id="u-del" type="button" disabled>Delete ${esc(currentName())}</button></div>
+                 <small>Deletes this player with all runs and levels. Type <b>delete</b> to confirm.</small>`
+              : '<small>The only player cannot be deleted. Create another player first, or use “Reset progress” below.</small>'
+          }
+        </div>
+      </div>
+      <h3 class="sub-h" id="nu-form">New player</h3>
+      <div class="form-grid">
+        <label class="field"><span>Name</span><input class="text-input" id="nu-name" type="text" maxlength="40" placeholder="Name"></label>
+        <div class="field"><span>Start as</span>
+          <div class="entry-choices">${(['beginner', 'intermediate', 'advanced'] as Entry[])
+            .map(
+              (e) => `<label class="entry-choice"><input type="radio" name="nu-entry" value="${e}"${e === 'intermediate' ? ' checked' : ''}>
+                <span><b>${ENTRY_NAMES[e]}</b><small>${esc(ENTRY_HELP[e])}</small></span></label>`,
+            )
+            .join('')}</div>
+        </div>
+        <div class="row"><button class="primary-button" id="nu-create" type="button">Create and switch</button><span class="feedback" id="nu-msg"></span></div>
+      </div>
+    </section>`;
+}
+
+function bindUsersPanel() {
+  const nameIn = $('#u-name') as HTMLInputElement;
+  const rename = async () => {
+    const name = nameIn.value.trim();
+    if (!name) return;
+    const me = users.list.find((u) => u.id === uid());
+    if (!me || me.name === name) return;
+    me.name = name;
+    await store.saveUsers(users);
+    renderUserCtl();
+    renderSettings();
+  };
+  $('#u-rename').onclick = () => void rename();
+  nameIn.onkeydown = (e) => {
+    if (e.key === 'Enter') void rename();
+  };
+  const conf = document.getElementById('u-del-confirm') as HTMLInputElement | null;
+  const del = document.getElementById('u-del') as HTMLButtonElement | null;
+  if (conf && del) {
+    conf.oninput = () => (del.disabled = conf.value.trim().toLowerCase() !== 'delete');
+    del.onclick = async () => {
+      if (conf.value.trim().toLowerCase() !== 'delete') return;
+      stopAll();
+      const gone = currentName();
+      await store.deleteUser(users, uid());
+      await loadState();
+      selectedFamily = null;
+      renderUserCtl();
+      loadCurrent(`${gone} was deleted. Now playing as ${currentName()}.`);
+      renderSettings();
+    };
+  }
+  $('#nu-create').onclick = async () => {
+    const nameEl = $('#nu-name') as HTMLInputElement;
+    const name = nameEl.value.trim();
+    if (!name) {
+      $('#nu-msg').textContent = 'Give the player a name first.';
+      nameEl.focus();
+      return;
+    }
+    const entry = (document.querySelector<HTMLInputElement>('input[name="nu-entry"]:checked')?.value ?? 'intermediate') as Entry;
+    stopAll();
+    await saveLib();
+    const p = await store.createUser(users, name, entry, INITIAL_BY_ENTRY[entry]);
+    users.current = p.id;
+    await store.saveUsers(users);
+    await loadState();
+    selectedFamily = null;
+    renderUserCtl();
+    showView('practice');
+    loadCurrent(`Welcome, ${name}. Starting as ${ENTRY_NAMES[entry].toLowerCase()}.`);
   };
 }
 
@@ -961,7 +1125,7 @@ function renderProgress() {
 let calib: { taps: number[]; clicks: number[] } | null = null;
 
 async function saveSettings() {
-  await store.setKV('settings', settings);
+  await store.saveSettings(settings, uid());
 }
 
 function renderSettings() {
@@ -970,6 +1134,7 @@ function renderSettings() {
   const outs = midi.outputs();
   const opt = (v: string, label: string, sel: string) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
   el.innerHTML = `
+    ${usersPanel()}
     <section class="panel">
       <h2>Piano</h2>
       <div class="form-grid">
@@ -1022,8 +1187,8 @@ function renderSettings() {
     </section>
     <section class="panel">
       <h2>Data</h2>
-      <p class="lead">Resetting deletes all runs and levels in this browser. Export first if you want to keep them.</p>
-      <button class="quiet-button" id="s-reset" type="button">Reset all data</button>
+      <p class="lead">Resetting deletes all runs, levels and exercises of ${esc(currentName())} and starts again at the same starting level. Other players are not touched. Export first if you want to keep them.</p>
+      <button class="quiet-button" id="s-reset" type="button">Reset ${esc(currentName())}’s progress</button>
       <span id="reset-confirm"></span>
     </section>`;
   ($('#s-in') as HTMLSelectElement).onchange = (e) => {
@@ -1091,13 +1256,18 @@ function renderSettings() {
     settings.unlockAll = (e.target as HTMLInputElement).checked;
     void saveSettings();
   };
+  bindUsersPanel();
   $('#s-calib').onclick = calibrate;
   $('#s-diag').onclick = renderTimingDiag;
   renderTimingDiag();
   $('#s-reset').onclick = () => {
-    $('#reset-confirm').innerHTML = ' <button class="quiet-button" id="s-reset-yes" type="button" style="color:var(--danger)">Yes, delete everything</button>';
+    $('#reset-confirm').innerHTML = ' <button class="quiet-button" id="s-reset-yes" type="button" style="color:var(--danger)">Yes, reset this player</button>';
     $('#s-reset-yes').onclick = async () => {
-      await store.clearAll();
+      stopAll();
+      const entry = lib.profile?.entry ?? 'intermediate';
+      await store.clearUserData(uid());
+      await store.saveLibrary(emptyLibrary(entry), uid());
+      await store.saveSkill({ ...emptySkill(), initial: INITIAL_BY_ENTRY[entry] }, uid());
       await loadState();
       renderSettings();
       loadCurrent();
@@ -1174,9 +1344,10 @@ function calibrate() {
 // ---------------------------------------------------------------- boot
 
 async function loadState() {
-  settings = await store.loadSettings();
-  skill = await store.loadSkill();
-  lib = await store.loadLibrary();
+  users = await store.loadUsers();
+  settings = await store.loadSettings(uid());
+  skill = await store.loadSkill(uid());
+  lib = await store.loadLibrary(uid());
   // Replace unfinished exercises made by older generators (random-root chord drills, one-key rhythms).
   const stale = new Set(
     lib.items
@@ -1193,7 +1364,7 @@ async function loadState() {
     const b = lib.session.block;
     if (b) b.slots = b.slots.map((id) => (id && stale.has(id) ? null : id));
   }
-  runs = await store.allRuns();
+  runs = await store.allRuns(uid());
   midi.inputId = settings.inputId;
   midi.outputId = settings.outputId;
   setTheme(settings.theme);
@@ -1202,6 +1373,7 @@ async function loadState() {
 async function boot() {
   await loadState();
   practiceSkeleton();
+  renderUserCtl();
   for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.onclick = () => showView(b.dataset.view!);
   $('#midi-pill').onclick = () => showView('settings');
   midi.on(onNote);

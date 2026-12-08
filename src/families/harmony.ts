@@ -60,6 +60,7 @@ interface ProgP {
   comp: boolean;
   free: boolean;
   seed: number;
+  basic?: boolean; // beginner: root-position triads between C3 and E5
 }
 
 export const progression: Family<ProgP> = {
@@ -107,7 +108,7 @@ export const progression: Family<ProgP> = {
         slots.push({ beat, dur, root, quality: c.quality, required, allowed });
         return;
       }
-      const v = voice(root, c.quality, p.style, prev);
+      const v = voice(root, c.quality, p.style, p.basic ? null : prev, p.basic ? { inversion: 0, basic: true } : {});
       prev = v;
       seq.chordLong('L', v.lh, beat, dur, 4);
       if (p.comp) {
@@ -128,7 +129,7 @@ export const progression: Family<ProgP> = {
       instructions: p.free
         ? 'Only the symbols are given. Voice each chord yourself: 3rd and 7th (plus written tensions) must be there, anything else must belong to the chord.'
         : 'Play each voicing exactly as written, all notes of a chord together, on the beat. Notice how little the voices move.',
-      params: { level: p.level, style: p.style, length: p.length, perBar: p.perBar, comp: p.comp, free: p.free, seed: p.seed },
+      params: { level: p.level, style: p.style, length: p.length, perBar: p.perBar, comp: p.comp, free: p.free, seed: p.seed, basic: !!p.basic },
       key: p.key,
       beatsPerBar: 4,
       totalBeats: bars * 4,
@@ -153,6 +154,7 @@ interface ChordP {
   perBar: 1 | 2;
   free: boolean;
   seed: number;
+  basic?: boolean; // beginner: root-position triads between C3 and E5
 }
 
 export const chords: Family<ChordP> = {
@@ -205,7 +207,7 @@ export const chords: Family<ChordP> = {
         slots.push({ beat, dur, root, quality: q, required, allowed });
         continue;
       }
-      const v = voice(root, q, p.style, p.inversion === 'root' ? null : prev, p.inversion === 'root' ? { inversion: 0 } : {});
+      const v = voice(root, q, p.style, p.inversion === 'root' ? null : prev, p.inversion === 'root' ? { inversion: 0, basic: p.basic } : {});
       prev = v;
       seq.chordLong('L', v.lh, beat, dur, 4);
       seq.chordLong('R', v.rh, beat, dur, 4);
@@ -216,7 +218,7 @@ export const chords: Family<ChordP> = {
       instructions: p.free
         ? 'Voice each symbol yourself on the downbeat. 3rd and 7th (plus written tensions) are required.'
         : 'Read the voicing, place both hands, play exactly on the beat. Look ahead to the next chord while holding this one.',
-      params: { tier: p.tier, count, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed },
+      params: { tier: p.tier, count, style: p.style, inversion: p.inversion, perBar: p.perBar, free: p.free, seed: p.seed, basic: !!p.basic },
       key,
       beatsPerBar: 4,
       totalBeats: Math.ceil((times[times.length - 1].beat + times[times.length - 1].dur) / 4) * 4,

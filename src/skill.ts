@@ -13,6 +13,8 @@ export interface SkillState {
   runs: Partial<Record<FamilyId, number>>;
   keyStats: Partial<Record<FamilyId, Record<string, KeyStat>>>;
   lastFamily?: FamilyId;
+  /** Level of exercise types not played yet (depends on the starting level). */
+  initial?: number;
 }
 
 export const INITIAL_RATING = 2.0;
@@ -24,7 +26,7 @@ export function emptySkill(): SkillState {
 }
 
 export function ratingOf(s: SkillState, f: FamilyId): number {
-  return s.ratings[f] ?? INITIAL_RATING;
+  return s.ratings[f] ?? s.initial ?? INITIAL_RATING;
 }
 
 /** Chance of a clean pass when rating meets difficulty (logistic, scale 0.7). */

@@ -20,6 +20,15 @@ const BASICS = ul([
   '<b>Relaxed weight:</b> a key needs very little force; let the weight of the arm do the work and release after each note. Tension is the main reason for uneven tone and fatigue.',
 ]);
 
+/** Extra help for beginner exercises: reading notes and note values. */
+const READING = ul([
+  '<b>Right hand reads the treble clef</b> (the upper staff). Middle C (C4) sits on a short extra line just below the staff. Going up: D hangs below the bottom line, E is on the bottom line, F in the first space, G on the second line, then A, B, and C5 in the third space.',
+  '<b>Left hand reads the bass clef</b> (the lower staff). C3 is in the second space from the bottom; middle C is on a short extra line just above the staff. Lines from the bottom: G, B, D, F, A; spaces: A, C, E, G.',
+  '<b>Note values:</b> a hollow note without a stem (whole note) lasts 4 beats, a hollow note with a stem (half note) 2 beats, a filled note with a stem (quarter note) 1 beat. A rest is silence of the same length: lift the finger.',
+  '<b>Counting:</b> every bar has 4 beats. Count “1 2 3 4” out loud with the clicks and hold each note until its last count is over.',
+  '<b>Everything here is in C major:</b> only white keys. The small number above or below a note tells you which finger to use.',
+]);
+
 // ---------------------------------------------------------------- per-family text
 
 const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; practise: string[] }> = {
@@ -357,11 +366,12 @@ export function guideHtml(ex: Exercise): string {
     <div class="guide-grid">
       <div class="guide-text">
         <p class="g-what">${t.what}</p>
+        ${p.basic ? sec('Reading the notes', READING) : ''}
         ${fingering ? sec('Fingering for this exercise', fingering) : ''}
         ${sec('How to play it', ul(t.how))}
         ${sec('Watch out for', ul(t.mistakes))}
         ${sec('How to practise', ul(t.practise))}
-        <details class="g-basics"><summary>Piano basics: posture, hand shape, finger numbers</summary>${BASICS}</details>
+        <details class="g-basics"${p.basic ? ' open' : ''}><summary>Piano basics: posture, hand shape, finger numbers</summary>${BASICS}</details>
       </div>
       <div class="guide-figs">${fingerNumbersFigure()}${figs.join('')}</div>
     </div>`;

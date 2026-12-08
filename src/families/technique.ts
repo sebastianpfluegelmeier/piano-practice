@@ -27,7 +27,8 @@ interface ScaleP {
   octaves: 1 | 2;
   art: 'legato' | 'staccato';
   dyn: 'even' | 'cresc';
-  sub: 2 | 4;
+  sub: 0.5 | 1 | 2 | 4; // notes per beat (0.5 = half notes)
+  basic?: boolean; // beginner: both hands between C3 and C5
 }
 
 export const scale: Family<ScaleP> = {
@@ -88,7 +89,7 @@ export const scale: Family<ScaleP> = {
     }
     // Octaves: parallel hands two octaves apart keeps notation readable.
     const rhOct = 4;
-    const lhOct = p.pattern === 'parallel' || p.pattern === 'russian' ? 2 : 3;
+    const lhOct = !p.basic && (p.pattern === 'parallel' || p.pattern === 'russian') ? 2 : 3;
     const seq = new Seq();
     const d = 1 / p.sub;
     const maxH = Math.max(...pairs.map(([r]) => Math.abs(r)));
@@ -109,16 +110,17 @@ export const scale: Family<ScaleP> = {
         seq.add('L', deg(p.key, type, l, lhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'L', l, l === lMin, l === lMax) });
       }
     });
+    const noteName = p.sub === 0.5 ? 'half notes' : p.sub === 1 ? 'quarter notes' : '';
     const patternName = { R: 'Right hand', L: 'Left hand', parallel: 'Hands together', contrary: 'Contrary motion', russian: 'Russian pattern' }[p.pattern];
     return {
       title: `${p.key.mode === 'major' ? 'Major' : 'Harmonic minor'} scale`,
-      subtitle: [keyLabel(p.key), patternName, p.pattern === 'russian' ? '' : `${O} octave${O > 1 ? 's' : ''}`, p.art === 'staccato' ? 'staccato' : '', p.dyn === 'cresc' ? 'cresc. / dim.' : '']
+      subtitle: [keyLabel(p.key), patternName, p.pattern === 'russian' ? '' : `${O} octave${O > 1 ? 's' : ''}`, noteName, p.art === 'staccato' ? 'staccato' : '', p.dyn === 'cresc' ? 'cresc. / dim.' : '']
         .filter(Boolean).join(' · '),
       instructions:
         p.pattern === 'russian'
           ? 'Up in parallel, break apart in contrary motion at the midpoint, come back, continue up, then mirror it on the way down. Standard fingering.'
           : 'Standard fingering, even tone and even time. Listen for bumps at the thumb crossings.',
-      params: { pattern: p.pattern, octaves: O, art: p.art, dyn: p.dyn, sub: p.sub },
+      params: { pattern: p.pattern, octaves: O, art: p.art, dyn: p.dyn, sub: p.sub, basic: !!p.basic },
       key: p.key,
       beatsPerBar: BPB,
       totalBeats: end,
@@ -138,7 +140,8 @@ const ARP_TONES: Record<ArpChord, IntervalName[]> = {
   dom7: ['P1', 'M3', 'P5', 'm7'],
   dim7: ['P1', 'm3', 'd5', 'd7'],
 };
-interface ArpP { key: Key; chord: ArpChord; grouping: 3 | 4; hands: 'R' | 'L' | 'parallel'; octaves: 1 | 2 }
+/** grouping 1 = plain quarter notes without accents (beginners). */
+interface ArpP { key: Key; chord: ArpChord; grouping: 1 | 3 | 4; hands: 'R' | 'L' | 'parallel'; octaves: 1 | 2; basic?: boolean }
 
 export const arpeggio: Family<ArpP> = {
   id: 'arpeggio',
@@ -159,7 +162,7 @@ export const arpeggio: Family<ArpP> = {
     };
   },
   structural: (p) => {
-    const shifting = (ARP_TONES[p.chord].length === 3) === (p.grouping === 4);
+    const shifting = p.grouping !== 1 && (ARP_TONES[p.chord].length === 3) === (p.grouping === 4);
     return 1.4 + { maj: 0, min: 0.1, dom7: 0.5, dim7: 0.7 }[p.chord] + (shifting ? 0.4 : 0) +
       HAND_D[p.hands] + (p.octaves - 1) * 0.4 + keyDifficulty(p.key);
   },
@@ -184,7 +187,7 @@ export const arpeggio: Family<ArpP> = {
       const last = i === notes.length - 1;
       const dur = last ? end - beat : d;
       if (g === 3 && !last && i % 3 === 0) tup = seq.newTuplet(3, 1);
-      const accent = i % g === 0;
+      const accent = g > 1 && i % g === 0;
       const opts = { level: accent ? 1.3 : 1, accent, art: 'legato' as const, tuplet: g === 3 && !last ? tup : undefined };
       const tone = tones.indexOf(iv);
       const lowest = o === 0 && tone === 0;
@@ -194,23 +197,25 @@ export const arpeggio: Family<ArpP> = {
           ? arpFinger(p.key, h, (tone === -1 ? 0 : tone) as 0 | 1 | 2, lowest, highest)
           : arp7Finger(p.key, h, (tone === -1 ? 0 : tone) as 0 | 1 | 2 | 3, lowest, highest);
       if (p.hands !== 'L') seq.add('R', at(iv, o, 4), beat, dur, { ...opts, finger: fing('R') });
-      if (p.hands !== 'R') seq.add('L', at(iv, o, p.hands === 'L' ? 3 : 2), beat, dur, { ...opts, finger: fing('L') });
+      if (p.hands !== 'R') seq.add('L', at(iv, o, p.hands === 'L' || p.basic ? 3 : 2), beat, dur, { ...opts, finger: fing('L') });
     });
     const name = { maj: 'major', min: 'minor', dom7: 'dominant 7th', dim7: 'diminished 7th' }[p.chord];
     return {
       title: 'Arpeggio',
-      subtitle: `${keyLabel(p.key).split(' ')[0]} ${name} · ${handsLabel(p.hands)} · groups of ${g} · ${p.octaves} oct.`,
+      subtitle: `${keyLabel(p.key).split(' ')[0]} ${name} · ${handsLabel(p.hands)} · ${g === 1 ? 'quarter notes' : `groups of ${g}`} · ${p.octaves} oct.`,
       instructions:
-        g === 4 && tones.length === 3
+        g === 1
+          ? 'One note per beat, all evenly loud. Keep the fingers on their keys of the chord; the thumb passes under (or finger 3 crosses over) on the way to the next octave.'
+          : g === 4 && tones.length === 3
           ? 'Accent the first note of every group of four. The accent lands on a different finger each time; keep the thumb passing under smoothly.'
           : 'Accent the first of each group, keep everything else even. Thumb under without a bump.',
-      params: { chord: p.chord, grouping: g, hands: p.hands, octaves: p.octaves },
+      params: { chord: p.chord, grouping: g, hands: p.hands, octaves: p.octaves, basic: !!p.basic },
       key: p.key,
       beatsPerBar: BPB,
       totalBeats: end,
       events: seq.events,
-      dynamics: 'shape',
-      dynamicsText: 'accent each group',
+      dynamics: g === 1 ? 'even' : 'shape',
+      dynamicsText: g === 1 ? undefined : 'accent each group',
     };
   },
 };
