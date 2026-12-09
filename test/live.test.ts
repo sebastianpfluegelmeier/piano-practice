@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { LiveJudge } from '../src/live';
+import { FAMILIES, buildExercise } from '../src/engine';
+import { makeRng } from '../src/rng';
+
+describe('live feedback', () => {
+  const fam = FAMILIES.find((f) => f.id === 'scale')!;
+  const p = fam.sample({ rng: makeRng(3), keyWeight: () => 1 });
+  const ex = buildExercise(fam, { ...p, pattern: 'R', octaves: 1, art: 'legato', dyn: 'even' }, 80, 3);
+  const beatMs = 60000 / ex.bpm;
+  const evs = ex.events.filter((e) => !e.tied);
+
+  it('says ok, early, late, wrong and missed', () => {
+    const j = new LiveJudge(ex);
+    expect(j.onNote(evs[0].midi, 70, evs[0].beat * beatMs + 3)?.kind).toBe('ok');
+    expect(j.onNote(evs[1].midi, 70, evs[1].beat * beatMs + j.tol + 15)?.kind).toBe('late');
+    expect(j.onNote(evs[2].midi, 70, evs[2].beat * beatMs - j.tol - 15)?.kind).toBe('early');
+    expect(j.onNote(evs[3].midi + 1, 70, evs[3].beat * beatMs)?.kind).toBe('wrong');
+    const missed = j.sweep(evs[4].beat * beatMs + 1000);
+    expect(missed.map((m) => m.index)).toContain(ex.events.indexOf(evs[3]));
+  });
+
+  it('flags too loud and too soft against the recent level', () => {
+    const j = new LiveJudge(ex);
+    for (let i = 0; i < 4; i++) expect(j.onNote(evs[i].midi, 70, evs[i].beat * beatMs)?.dyn).toBeUndefined();
+    expect(j.onNote(evs[4].midi, 100, evs[4].beat * beatMs)?.dyn).toBe('loud');
+    expect(j.onNote(evs[5].midi, 45, evs[5].beat * beatMs)?.dyn).toBe('soft');
+  });
+
+  it('ignores re-striking a note that is still sounding', () => {
+    const j = new LiveJudge(ex);
+    j.onNote(evs[0].midi, 70, evs[0].beat * beatMs);
+    expect(j.onNote(evs[0].midi, 70, evs[0].beat * beatMs + 0.6 * evs[0].dur * beatMs)).toBeNull();
+  });
+});

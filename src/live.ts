@@ -1,0 +1,132 @@
+// Live judgement of single notes while a run is playing. Approximate on purpose: it gives quick
+// hints (wrong, early, late, missed, loud, soft); the score after the run is the real verdict.
+
+import type { Exercise } from './types';
+import { exerciseTolerance } from './scoring';
+
+export type LiveKind = 'ok' | 'early' | 'late' | 'wrong' | 'missed';
+
+export interface LiveVerdict {
+  kind: LiveKind;
+  /** Event index (or chord slot index); missing for wrong notes. */
+  index?: number;
+  errMs?: number;
+  dyn?: 'loud' | 'soft';
+  midi?: number;
+  /** Beat the verdict belongs to (for grouping missed notes of one chord). */
+  beat: number;
+}
+
+/** Louder/softer than the player's own recent level by this factor counts as too loud/soft. */
+const LOUD = 1.3;
+const SOFT = 0.75;
+
+interface Target {
+  i: number;
+  midi: number;
+  t: number;
+  win: number;
+  sustain: number;
+  level: number;
+  beat: number;
+  done: boolean;
+}
+
+export class LiveJudge {
+  readonly tol: number;
+  private beatMs: number;
+  private targets: Target[] = [];
+  private norms: number[] = [];
+  private slotsStarted = new Set<number>();
+  private slotsReported = new Set<number>();
+
+  constructor(private ex: Exercise) {
+    this.beatMs = 60000 / ex.bpm;
+    this.tol = exerciseTolerance(ex);
+    if (ex.slots) return;
+    const evs = ex.events.map((e, i) => ({ e, i })).filter((x) => !x.e.tied);
+    for (const { e, i } of evs) {
+      const t = e.beat * this.beatMs;
+      // Window: up to half a beat (at least 200 ms), but less than half the way to the next
+      // note of the same pitch so repeated notes are told apart.
+      let nearest = Infinity;
+      for (const o of evs) if (o.e.midi === e.midi && o.i !== i) nearest = Math.min(nearest, Math.abs(o.e.beat - e.beat) * this.beatMs);
+      const win = Math.max(40, Math.min(Math.max(0.5 * this.beatMs, 200), 0.48 * nearest));
+      let sustain = e.dur;
+      let end = e.beat + e.dur;
+      for (;;) {
+        const next = ex.events.find((x) => x.tied && x.midi === e.midi && x.hand === e.hand && Math.abs(x.beat - end) < 1e-6);
+        if (!next) break;
+        sustain += next.dur;
+        end += next.dur;
+      }
+      this.targets.push({ i, midi: e.midi, t, win, sustain: sustain * this.beatMs, level: e.level ?? 1, beat: e.beat, done: false });
+    }
+  }
+
+  /** A key went down at `t` ms (relative to beat 0, latency-corrected). */
+  onNote(midi: number, vel: number, t: number): LiveVerdict | null {
+    if (this.ex.slots) return this.onSlotNote(midi, t);
+    let best: Target | null = null;
+    for (const g of this.targets) {
+      if (g.done || g.midi !== midi || Math.abs(t - g.t) > g.win) continue;
+      if (!best || Math.abs(t - g.t) < Math.abs(t - best.t)) best = g;
+    }
+    if (!best) {
+      // Re-striking or holding a note that should be sounding (pedal, overlap) is not a mistake.
+      if (this.targets.some((g) => g.midi === midi && t >= g.t - 150 && t <= g.t + g.sustain + 150)) return null;
+      return { kind: 'wrong', midi, beat: t / this.beatMs };
+    }
+    best.done = true;
+    const err = t - best.t;
+    const kind: LiveKind = Math.abs(err) <= this.tol ? 'ok' : err < 0 ? 'early' : 'late';
+    return { kind, index: best.i, errMs: Math.round(err), dyn: this.dynamics(vel, best.level), beat: best.beat };
+  }
+
+  /** Compare with the player's own recent level (accented notes are expected to be louder). */
+  private dynamics(vel: number, level: number): 'loud' | 'soft' | undefined {
+    const norm = vel / level;
+    const recent = this.norms.slice(-8);
+    this.norms.push(norm);
+    if (recent.length < 3) return undefined;
+    const sorted = [...recent].sort((a, b) => a - b);
+    const base = sorted[sorted.length >> 1];
+    if (norm > base * LOUD) return 'loud';
+    if (norm < base * SOFT) return 'soft';
+    return undefined;
+  }
+
+  private onSlotNote(midi: number, t: number): LiveVerdict | null {
+    const slots = this.ex.slots!;
+    const k = slots.findIndex((s) => t >= (s.beat - 0.3) * this.beatMs && t < (s.beat + s.dur) * this.beatMs);
+    if (k < 0) return { kind: 'wrong', midi, beat: t / this.beatMs };
+    const s = slots[k];
+    if (!s.allowed.includes(((midi % 12) + 12) % 12)) return { kind: 'wrong', midi, index: k, beat: s.beat };
+    if (this.slotsStarted.has(k)) return null;
+    this.slotsStarted.add(k);
+    const err = t - s.beat * this.beatMs;
+    return { kind: Math.abs(err) <= this.tol ? 'ok' : err < 0 ? 'early' : 'late', index: k, errMs: Math.round(err), beat: s.beat };
+  }
+
+  /** Notes whose time has passed without being played, up to `t` ms. */
+  sweep(t: number): LiveVerdict[] {
+    const out: LiveVerdict[] = [];
+    if (this.ex.slots) {
+      this.ex.slots.forEach((s, k) => {
+        if (this.slotsStarted.has(k) || this.slotsReported.has(k)) return;
+        if (t > (s.beat + Math.min(s.dur, 2) * 0.6) * this.beatMs) {
+          this.slotsReported.add(k);
+          out.push({ kind: 'missed', index: k, beat: s.beat });
+        }
+      });
+      return out;
+    }
+    for (const g of this.targets) {
+      if (!g.done && t > g.t + g.win) {
+        g.done = true;
+        out.push({ kind: 'missed', index: g.i, midi: g.midi, beat: g.beat });
+      }
+    }
+    return out;
+  }
+}

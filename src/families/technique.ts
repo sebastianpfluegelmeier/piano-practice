@@ -16,7 +16,8 @@ const majorOf = (k: Key): ScaleType => (k.mode === 'major' ? 'major' : 'harmonic
 
 /** Pad the last note so the exercise ends on a full bar (at least one beat long). */
 function endBeat(lastOnset: number): number {
-  return Math.ceil((lastOnset + 1) / BPB - 1e-9) * BPB;
+  // The last note gets at least half a beat, up to the bar end (no extra bar of waiting).
+  return Math.ceil((lastOnset + 0.5) / BPB - 1e-9) * BPB;
 }
 
 // ---------------------------------------------------------------- Scales

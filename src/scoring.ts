@@ -49,6 +49,21 @@ function pearson(a: number[], b: number[]): number | null {
  * Accuracy from mistakes: every missed, wrong or extra note counts. The error rate is weighted ×3,
  * so 1 % mistakes → 97, 5 % → 85, 10 % → 70, a third or more → 0.
  */
+/** Typical gap between distinct note onsets, ms. */
+export function noteSpacing(ex: Exercise): number {
+  const beatMs = 60000 / ex.bpm;
+  const onsets = [...new Set(ex.events.filter((e) => !e.tied).map((e) => Math.round(e.beat * beatMs)))].sort((a, b) => a - b);
+  const gaps = onsets.slice(1).map((t, i) => t - onsets[i]).filter((g) => g > 5);
+  return gaps.length ? median(gaps) : beatMs;
+}
+
+/** Timing tolerance of an exercise (ms): what counts as on time for a single note. */
+export function exerciseTolerance(ex: Exercise): number {
+  const beatMs = 60000 / ex.bpm;
+  if (ex.slots) return Math.max(90, 0.09 * beatMs) / 2;
+  return timingTolerance(noteSpacing(ex), beatMs);
+}
+
 /** Timing tolerance in ms for a typical note spacing `sub` at a beat length `beatMs` (see score()). */
 export function timingTolerance(sub: number, beatMs: number): number {
   return clamp(Math.max(Math.min(0.12 * sub, 40), 0.05 * Math.min(sub, beatMs)), 20, 80);
@@ -87,9 +102,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
     .sort((a, b) => a.t - b.t || a.e.midi - b.e.midi);
 
   // Typical gap between distinct onsets → timing tolerance.
-  const onsets = [...new Set(evs.map((x) => Math.round(x.t)))].sort((a, b) => a - b);
-  const gaps = onsets.slice(1).map((t, i) => t - onsets[i]).filter((g) => g > 5);
-  const sub = gaps.length ? median(gaps) : beatMs;
+  const sub = noteSpacing(ex);
   // Timing tolerance: mostly absolute at normal tempos (good players are within ~10–20 ms
   // whatever the note length): 12 % of the note spacing, 20–40 ms. At slow tempos placing a note
   // after a long wait is harder, so it becomes relative: 5 % of the time between cues (a beat,

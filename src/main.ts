@@ -19,6 +19,7 @@ import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
 import type { Exercise, PlayedNote, RunRecord, FamilyId } from './types';
 import { beatTicks } from './ticks';
+import { LiveJudge, type LiveVerdict } from './live';
 import { MicRecorder, findOnset, combine as combineCalib } from './miccalib';
 
 // ---------------------------------------------------------------- helpers
@@ -586,6 +587,75 @@ function waitNote(m: number) {
 
 // ---------------------------------------------------------------- scored run
 
+// ---------------------------------------------------------------- live feedback
+
+const SHARP_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const midiName = (m: number) => `${SHARP_NAMES[m % 12]}${Math.floor(m / 12) - 1}`;
+
+function hideLive() {
+  clearTimeout(liveTimer);
+  const el = document.getElementById('live-fb');
+  if (el) el.className = 'live-fb';
+}
+
+/**
+ * Colour the note in the score (green / orange / red, worst wins within one repetition) and show
+ * a short hint next to the cursor for anything that is not right.
+ */
+function showLive(vs: (LiveVerdict | null)[]) {
+  const list = vs.filter((v): v is LiveVerdict => !!v);
+  if (!list.length || !cur) return;
+  const cls = { ok: 'r-ok', early: 'r-off', late: 'r-off', wrong: 'r-off', missed: 'r-missed' } as const;
+  const rank = { 'r-ok': 0, 'r-off': 1, 'r-missed': 2 } as const;
+  for (const v of list) {
+    if (v.index === undefined) continue;
+    const el = elOf(v.index);
+    if (!el) continue;
+    const c = v.dyn && v.kind === 'ok' ? 'r-off' : cls[v.kind];
+    if ((liveRank.get(el) ?? -1) >= rank[c]) continue;
+    liveRank.set(el, rank[c]);
+    el.classList.remove('r-ok', 'r-off', 'r-missed');
+    el.classList.add(c);
+  }
+  // One message for the most important verdict.
+  const order: LiveVerdict['kind'][] = ['wrong', 'missed', 'late', 'early', 'ok'];
+  const v = [...list].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (b.dyn ? 1 : 0) - (a.dyn ? 1 : 0))[0];
+  const dyn = v.dyn === 'loud' ? 'too loud' : v.dyn === 'soft' ? 'too soft' : '';
+  let text = '';
+  let kind = '';
+  if (v.kind === 'wrong') {
+    text = v.midi !== undefined ? `Wrong note ${midiName(v.midi)}` : 'Wrong note';
+    kind = 'bad';
+  } else if (v.kind === 'missed') {
+    const n = list.filter((x) => x.kind === 'missed').length;
+    text = n > 1 ? `Missed ${n} notes` : v.midi !== undefined ? `Missed ${midiName(v.midi)}` : 'Missed';
+    kind = 'bad';
+  } else if (v.kind === 'late' || v.kind === 'early') {
+    text = `${v.kind === 'late' ? 'Late' : 'Early'} ${Math.abs(v.errMs ?? 0)} ms${dyn ? ` · ${dyn}` : ''}`;
+    kind = 'time';
+  } else if (dyn) {
+    text = dyn[0].toUpperCase() + dyn.slice(1);
+    kind = 'dyn';
+  }
+  if (!text) return;
+  let el = document.getElementById('live-fb');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'live-fb';
+    $('#score-wrap').appendChild(el);
+  }
+  const c = $('#cursor');
+  el.textContent = text;
+  el.className = `live-fb show lf-${kind}`;
+  // Left of the cursor, over what was just played, so the notes ahead stay readable.
+  const x = parseFloat(c.style.left || '0');
+  const w = el.offsetWidth;
+  el.style.left = `${x - w - 10 >= 0 ? x - w - 10 : x + 10}px`;
+  el.style.top = `${parseFloat(c.style.top || '0') + 2}px`;
+  clearTimeout(liveTimer);
+  liveTimer = window.setTimeout(() => el!.classList.remove('show'), 1100);
+}
+
 /** Tempos below this get soft ticks between the metronome clicks. */
 const SUB_CLICK_BPM = 60;
 
@@ -617,6 +687,10 @@ async function startRun(countInBars = 1) {
   t0Perf = audio.perfAt(t0);
   startLagMonitor();
   played = [];
+  live = settings.liveFeedback ? new LiveJudge(ex) : null;
+  liveRep = 0;
+  liveRank.clear();
+  hideLive();
   mode = 'countin';
   syncButtons();
   feedback('');
@@ -656,6 +730,16 @@ async function startRun(countInBars = 1) {
         }
       }
       placeCursor(Math.min(beat, ex.totalBeats));
+      if (live) {
+        // A new repetition starts with a clean score.
+        const rep = ex.baseBeats ? Math.floor(Math.min(beat, ex.totalBeats - 1e-6) / ex.baseBeats) : 0;
+        if (rep !== liveRep) {
+          liveRep = rep;
+          clearMarks();
+          liveRank.clear();
+        }
+        showLive(live.sweep((t - t0Perf) - settings.latencyMs));
+      }
     }
     if (t >= endAt) return finishRun();
     raf = requestAnimationFrame(tick);
@@ -665,6 +749,8 @@ async function startRun(countInBars = 1) {
 
 async function finishRun() {
   stopLagMonitor();
+  live = null;
+  hideLive();
   if (!cur) return;
   cancelAnimationFrame(raf);
   $('#cursor').hidden = true;
@@ -846,6 +932,7 @@ function onNote(m: NoteMsg) {
     if (m.type === 'on') notesDuringRun++;
     const t = m.t - t0Perf - settings.latencyMs;
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
+    if (m.type === 'on' && live) showLive([live.onNote(m.midi, m.vel, t)]);
     else {
       for (let i = played.length - 1; i >= 0; i--) {
         if (played[i].midi === m.midi && played[i].off === null) {
@@ -1160,6 +1247,10 @@ function bindUsersPanel() {
 // ---------------------------------------------------------------- settings view
 
 let calib: { taps: number[]; clicks: number[] } | null = null;
+let live: LiveJudge | null = null;
+let liveRep = 0;
+let liveTimer = 0;
+const liveRank = new Map<Element, number>();
 let micCal: { notes: number[]; onNote: () => void } | null = null;
 let micBusy = false;
 
@@ -1199,6 +1290,7 @@ function renderSettings() {
       <div class="form-grid">
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
         <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
+        <label class="check"><input id="s-live" type="checkbox"${settings.liveFeedback ? ' checked' : ''}> Live feedback while playing (wrong, missed, early, late, too loud, too soft)</label>
         <label class="field"><span>Repetitions per run</span>
           <select id="s-reps">${opt('auto', 'Auto: up to 4× for short patterns, about 30 s per run', String(settings.reps))}${opt('1', 'Once', String(settings.reps))}${opt('2', 'Up to 2×', String(settings.reps))}${opt('4', 'Up to 4×', String(settings.reps))}</select>
           <small>Exercises that already repeat a figure (trills, thumb-under, rotation…) are never looped.</small>
@@ -1267,6 +1359,10 @@ function renderSettings() {
       cur!.ex = repeated(item);
       lastResult = null;
     }
+  };
+  ($('#s-live') as HTMLInputElement).onchange = (e) => {
+    settings.liveFeedback = (e.target as HTMLInputElement).checked;
+    void saveSettings();
   };
   ($('#s-fingers') as HTMLInputElement).onchange = (e) => {
     settings.fingers = (e.target as HTMLInputElement).checked;

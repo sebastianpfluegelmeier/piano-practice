@@ -396,3 +396,14 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .entry-choice input { margin-top: 0.2rem; width: 1.1rem; height: 1.1rem; accent-color: var(--accent); flex: none; }
 .entry-choice span { display: grid; gap: 0.15rem; font-size: 0.9rem; }
 .entry-choice small { color: var(--muted); font-size: 0.8rem; line-height: 1.4; }
+
+/* ---------- live feedback while playing ---------- */
+.live-fb {
+  position: absolute; z-index: 3; padding: 0.28rem 0.6rem; border-radius: 0.6rem;
+  font-size: 0.95rem; font-weight: 700; line-height: 1.2; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity 0.25s ease; color: #fff; background: #555; box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+}
+.live-fb.show { opacity: 1; transition: opacity 0.06s ease; }
+.live-fb.lf-bad { background: #c8372d; }
+.live-fb.lf-time { background: #c27800; }
+.live-fb.lf-dyn { background: #6a4fc4; }
