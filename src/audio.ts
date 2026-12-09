@@ -164,13 +164,15 @@ export class Audio {
   }
 
   /**
-   * Schedule clicks for beats [from, to) where beat 0 is at ctx time `t0`. With `eighths`, a soft
-   * tick also falls halfway between beats (slow tempos: shorter waits make the beat easier to hit).
+   * Schedule clicks for beats [from, to) where beat 0 is at ctx time `t0`. `ticks(b)` gives the
+   * number of evenly spaced parts of beat b: 2 adds a soft tick halfway (eighths), 3 two ticks
+   * (triplets), 1 none. Used at slow tempos, where the wait between clicks is long.
    */
-  clicks(t0: number, beatSec: number, from: number, to: number, beatsPerBar: number, eighths = false) {
+  clicks(t0: number, beatSec: number, from: number, to: number, beatsPerBar: number, ticks?: (beat: number) => number) {
     for (let b = from; b < to; b++) {
       this.click(t0 + b * beatSec, ((b % beatsPerBar) + beatsPerBar) % beatsPerBar === 0);
-      if (eighths && b + 1 < to) this.click(t0 + (b + 0.5) * beatSec, 'sub');
+      const n = b + 1 < to && ticks ? ticks(b) : 1;
+      for (let k = 1; k < n; k++) this.click(t0 + (b + k / n) * beatSec, 'sub');
     }
   }
 

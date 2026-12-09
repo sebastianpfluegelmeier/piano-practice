@@ -18,6 +18,7 @@ import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
 import type { Exercise, PlayedNote, RunRecord, FamilyId } from './types';
+import { beatTicks } from './ticks';
 import { MicRecorder, findOnset, combine as combineCalib } from './miccalib';
 
 // ---------------------------------------------------------------- helpers
@@ -585,8 +586,9 @@ function waitNote(m: number) {
 
 // ---------------------------------------------------------------- scored run
 
-/** Tempos below this get a soft eighth-note tick between the metronome clicks. */
+/** Tempos below this get soft ticks between the metronome clicks. */
 const SUB_CLICK_BPM = 60;
+
 
 /** Beat where the last note (or chord slot) stops sounding: a trailing rest is not waited out. */
 function soundEnd(ex: Exercise, events = ex.events, slots = ex.slots): number {
@@ -609,8 +611,8 @@ async function startRun(countInBars = 1) {
   const countIn = ex.beatsPerBar * countInBars;
   const t0 = ctx.currentTime + 0.35 + countIn * beatSec;
   const endBeat = soundEnd(ex);
-  // Below 60 BPM a soft tick between the beats shortens the wait for the next click.
-  audio.clicks(t0, beatSec, -countIn, Math.ceil(endBeat - 1e-6), ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM);
+  // Below 60 BPM soft ticks between the beats (eighths or triplets) shorten the wait.
+  audio.clicks(t0, beatSec, -countIn, Math.ceil(endBeat - 1e-6), ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM ? beatTicks(ex) : undefined);
   audio.resetClock();
   t0Perf = audio.perfAt(t0);
   startLagMonitor();
