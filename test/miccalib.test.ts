@@ -57,3 +57,24 @@ describe('microphone calibration analysis', () => {
     expect(combine([1, 2, 3], piano)).toBeNull();
   });
 });
+
+import { fitLoudness, loudnessAt, effectiveVelocity } from '../src/miccalib';
+describe('loudness model', () => {
+  it('fits a monotone curve and maps velocities to an even loudness scale', () => {
+    // A piano that gets loud quickly and then saturates: dB = 25·log10(vel) capped at velocity 90.
+    const pts = [];
+    for (let v = 15; v <= 127; v += 7) pts.push({ vel: v, db: 25 * Math.log10(Math.min(v, 90)) + (v % 3) * 0.3 });
+    const m = fitLoudness(pts)!;
+    expect(m).not.toBeNull();
+    for (let k = 1; k < m.db.length; k++) expect(m.db[k]).toBeGreaterThanOrEqual(m.db[k - 1]);
+    expect(loudnessAt(m, 60)).toBeGreaterThan(loudnessAt(m, 30));
+    // Above 90 nothing changes in sound, so 100 and 127 count as the same loudness.
+    expect(Math.abs(effectiveVelocity(m, 100) - effectiveVelocity(m, 127))).toBeLessThan(2);
+    expect(effectiveVelocity(m, 30)).toBeLessThan(effectiveVelocity(m, 60));
+  });
+  it('refuses too little range', () => {
+    expect(fitLoudness([{ vel: 60, db: -30 }, { vel: 70, db: -29 }])).toBeNull();
+    const flat = Array.from({ length: 12 }, (_, i) => ({ vel: 20 + i * 9, db: -30 + (i % 2) }));
+    expect(fitLoudness(flat)).toBeNull();
+  });
+});

@@ -407,3 +407,10 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .live-fb.lf-bad { background: #c8372d; }
 .live-fb.lf-time { background: #c27800; }
 .live-fb.lf-dyn { background: #6a4fc4; }
+
+/* ---------- loudness chart ---------- */
+.dyn-chart { width: 100%; max-width: 22rem; height: auto; margin-top: 0.4rem; font-size: 10px; fill: var(--muted); }
+.dyn-chart .dc-grid { stroke: var(--line); stroke-width: 1; }
+.dyn-chart .dc-curve { fill: none; stroke: var(--accent); stroke-width: 2.2; }
+.dyn-chart .dc-dot { fill: color-mix(in srgb, var(--accent) 35%, transparent); stroke: var(--accent); stroke-width: 1; }
+.dyn-chart .dc-cap { fill: var(--muted); }

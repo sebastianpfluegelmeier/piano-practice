@@ -225,3 +225,80 @@ export function combine(clickOffsets: number[], pianoOffsets: number[]): MicCali
     notes: p.length,
   };
 }
+
+// ---------------------------------------------------------------- loudness (dynamics) model
+
+/** Loudness of a note's attack: RMS over `ms` after the onset, in dB (full scale). */
+export function attackLevel(rec: Recording, onsetPerf: number, ms = 60): { db: number; clipped: boolean } {
+  const a = Math.max(0, indexOf(rec, onsetPerf));
+  const b = Math.min(rec.data.length, a + Math.round((ms / 1000) * rec.sampleRate));
+  let sum = 0;
+  let peak = 0;
+  for (let i = a; i < b; i++) {
+    sum += rec.data[i] * rec.data[i];
+    peak = Math.max(peak, Math.abs(rec.data[i]));
+  }
+  const rms = Math.sqrt(sum / Math.max(1, b - a));
+  return { db: 20 * Math.log10(Math.max(1e-7, rms)), clipped: peak >= 0.98 };
+}
+
+/** Measured loudness (dB, relative) per MIDI velocity: a monotone piecewise-linear curve. */
+export interface LoudnessModel {
+  v: number[];
+  db: number[];
+  /** When it was measured (ms since epoch). */
+  at: number;
+  points: { vel: number; db: number }[];
+}
+
+/**
+ * Fit a non-decreasing curve through (velocity, dB) points (pool-adjacent-violators). Returns null
+ * when there are too few points or too little range to be useful.
+ */
+export function fitLoudness(points: { vel: number; db: number }[], at = Date.now()): LoudnessModel | null {
+  const pts = [...points].sort((a, b) => a.vel - b.vel);
+  if (pts.length < 8) return null;
+  const vs = pts.map((p) => p.vel);
+  if (Math.max(...vs) - Math.min(...vs) < 40) return null;
+  // Pool adjacent violators: blocks of (sum v, sum db, n) with non-decreasing means.
+  const blocks: { v: number; db: number; n: number }[] = [];
+  for (const p of pts) {
+    blocks.push({ v: p.vel, db: p.db, n: 1 });
+    while (blocks.length > 1) {
+      const b = blocks[blocks.length - 1];
+      const a = blocks[blocks.length - 2];
+      if (a.db / a.n <= b.db / b.n) break;
+      blocks.splice(blocks.length - 2, 2, { v: a.v + b.v, db: a.db + b.db, n: a.n + b.n });
+    }
+  }
+  const v = blocks.map((b) => b.v / b.n);
+  const db = blocks.map((b) => b.db / b.n);
+  if (db[db.length - 1] - db[0] < 6) return null;
+  return { v, db, at, points: pts };
+}
+
+/** Loudness for a velocity (linear between knots, flat beyond the measured range). */
+export function loudnessAt(m: LoudnessModel, vel: number): number {
+  const { v, db } = m;
+  if (vel <= v[0]) {
+    // Below the softest measured note: continue the first slope (or 0.3 dB per step if flat).
+    const s = v.length > 1 && v[1] > v[0] ? (db[1] - db[0]) / (v[1] - v[0]) : 0.3;
+    return db[0] - Math.max(0.05, s) * (v[0] - vel);
+  }
+  if (vel >= v[v.length - 1]) return db[db.length - 1];
+  let k = 0;
+  while (k + 1 < v.length && v[k + 1] < vel) k++;
+  const f = (vel - v[k]) / (v[k + 1] - v[k]);
+  return db[k] + f * (db[k + 1] - db[k]);
+}
+
+/**
+ * Velocity as it would be on a reference piano whose loudness grows evenly (36 dB from
+ * velocity 20 to 127; amplitude ∝ velocity^1.8). Dynamics are judged on this scale, so a
+ * velocity step that changes the sound a lot on this piano counts as a big step.
+ */
+export const REF_DB_PER_DECADE = 36;
+export function effectiveVelocity(m: LoudnessModel, vel: number): number {
+  const top = loudnessAt(m, 127);
+  return Math.max(1, Math.min(127, 127 * Math.pow(10, (loudnessAt(m, vel) - top) / REF_DB_PER_DECADE)));
+}

@@ -1,6 +1,7 @@
 // IndexedDB persistence (runs + key/value state) with an in-memory fallback.
 import type { FamilyId, RunRecord } from './types';
 import { emptySkill, type SkillState } from './skill';
+import type { LoudnessModel } from './miccalib';
 import { emptyLibrary, type Entry, type Library } from './curriculum';
 
 export interface Settings {
@@ -9,6 +10,8 @@ export interface Settings {
   enabled: FamilyId[];
   hints: boolean;
   metronome: number; // 0..1
+  /** Measured loudness per velocity of this piano (device setting), see miccalib.ts. */
+  loudness: LoudnessModel | null;
   inputId: string;
   outputId: string;
   passThreshold: number;
@@ -25,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: ['scale', 'arpeggio', 'thumbUnder', 'thirds', 'ricochet', 'octaves', 'trill', 'rotation', 'independence', 'slurs', 'chords', 'progression', 'rhythm', 'coordination'],
   hints: true,
   metronome: 0.6,
+  loudness: null,
   inputId: 'all',
   outputId: 'synth',
   passThreshold: 80,

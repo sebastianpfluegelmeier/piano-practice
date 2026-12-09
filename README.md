@@ -39,6 +39,8 @@ A new player picks where to start. These are starting points on one path, not se
 ## Timing and latency
 
 - **Latency calibration with the microphone** (Settings → Calibrate with microphone): the iPad records its own metronome clicks (output + microphone delay), then a few piano notes together with their MIDI timestamps (microphone delay − MIDI delay). The difference is the latency, and the microphone's own delay cancels out, so how precisely you play doesn't matter. Needs the iPad speaker and the piano's speakers (no headphones). The tap calibration is still there as a fallback.
+- **Loudness calibration** (Settings → Dynamics): play middle C 20 times from as soft as possible to as loud as possible; the microphone level of each attack is paired with its velocity and a monotone curve is fitted. Dynamics (evenness, accents, live "too loud/soft") are then judged on how loud notes actually sound on this piano rather than on raw velocity.
+- Timing, dynamics and articulation scores use a gentle curve (80 → 90, 60 → 79); accuracy (mistakes) is not curved.
 - The audio and system clocks are mapped with the median of many readings (a single reading right after audio starts can be 10–20 ms off).
 - Timing tolerance: 20–40 ms at normal tempos; below ~75 BPM it is 5 % of a beat (up to 80 ms). Below 60 BPM a soft tick sounds between the metronome clicks.
 - A run ends right after its last note, not at the final barline.

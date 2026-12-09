@@ -84,6 +84,13 @@ function combine(notes: number, quality: [number | null, number][]): number {
   return (q * notes) / 100;
 }
 
+/**
+ * Score curve for timing, dynamics and articulation: 0 and 100 stay, the middle is lifted
+ * (80 → 90, 60 → 79, 50 → 72, 90 → 95). Accuracy (mistakes) is not curved.
+ */
+const LENIENCY = Math.log(0.9) / Math.log(0.8);
+export const lenient = (v: number | null): number | null => (v === null ? null : 100 * Math.pow(clamp(v, 0, 100) / 100, LENIENCY));
+
 /** How much each mistake counts relative to the error rate. */
 export const MISTAKE_WEIGHT = 3;
 
@@ -269,8 +276,11 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
       }
     }
   }
-  const articulation = artN >= 3 ? (100 * artOk) / artN : null;
+  let articulation = artN >= 3 ? (100 * artOk) / artN : null;
 
+  timing = lenient(timing);
+  dynamics = lenient(dynamics);
+  articulation = lenient(articulation);
   const overall = combine(notes, [[timing, 0.65], [dynamics, 0.2], [articulation, 0.15]]);
 
   const points: TimingPoint[] = results
@@ -332,9 +342,9 @@ function scoreSlots(ex: Exercise, played: PlayedNote[], passThreshold: number): 
   const meanAbs = errs.length ? mean(errs.map(Math.abs)) : null;
   // Chords: 0 at 90 ms (or 9 % of a beat at slow tempos), 100 within a ninth of that.
   const lim = Math.max(90, 0.09 * beatMs);
-  const timing = meanAbs === null ? null : 100 * clamp((lim - meanAbs) / (lim * (8 / 9)), 0, 1);
+  const timing = lenient(meanAbs === null ? null : 100 * clamp((lim - meanAbs) / (lim * (8 / 9)), 0, 1));
   const c = cv(vels);
-  const dynamics = c === null ? null : evenScore(c);
+  const dynamics = lenient(c === null ? null : evenScore(c));
   const overall = combine(notes, [[timing, 0.75], [dynamics, 0.25]]);
   const matched = results.filter((r) => r.status !== 'missed').length;
   return {

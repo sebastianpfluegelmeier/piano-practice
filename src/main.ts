@@ -20,7 +20,7 @@ import { keyId, mod } from './theory';
 import type { Exercise, PlayedNote, RunRecord, FamilyId } from './types';
 import { beatTicks } from './ticks';
 import { LiveJudge, type LiveVerdict } from './live';
-import { MicRecorder, findOnset, combine as combineCalib } from './miccalib';
+import { MicRecorder, findOnset, combine as combineCalib, attackLevel, fitLoudness, effectiveVelocity, loudnessAt, type LoudnessModel } from './miccalib';
 
 // ---------------------------------------------------------------- helpers
 
@@ -769,7 +769,8 @@ async function finishRun() {
     );
     return;
   }
-  const out = scoreRun(ex, played, settings.passThreshold);
+  // With a loudness calibration, dynamics are judged on how loud notes sound, not on raw velocity.
+  const out = scoreRun(ex, played.map((p) => ({ ...p, vel: mapVel(p.vel) })), settings.passThreshold);
   lastResult = out;
   noteRun(skill, family.id, keyId(ex.key), out.scores);
   const it = item!;
@@ -932,7 +933,7 @@ function onNote(m: NoteMsg) {
     if (m.type === 'on') notesDuringRun++;
     const t = m.t - t0Perf - settings.latencyMs;
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
-    if (m.type === 'on' && live) showLive([live.onNote(m.midi, m.vel, t)]);
+    if (m.type === 'on' && live) showLive([live.onNote(m.midi, mapVel(m.vel), t)]);
     else {
       for (let i = played.length - 1; i >= 0; i--) {
         if (played[i].midi === m.midi && played[i].off === null) {
@@ -945,6 +946,7 @@ function onNote(m: NoteMsg) {
   if (calib && m.type === 'on') calib.taps.push(m.t);
   if (micCal && m.type === 'on') {
     micCal.notes.push(m.t);
+    micCal.vels.push(m.vel);
     micCal.onNote();
   }
 }
@@ -1251,7 +1253,8 @@ let live: LiveJudge | null = null;
 let liveRep = 0;
 let liveTimer = 0;
 const liveRank = new Map<Element, number>();
-let micCal: { notes: number[]; onNote: () => void } | null = null;
+let micCal: { notes: number[]; vels: number[]; onNote: () => void } | null = null;
+const mapVel = (v: number) => (settings.loudness ? effectiveVelocity(settings.loudness, v) : v);
 let micBusy = false;
 
 async function saveSettings() {
@@ -1282,6 +1285,12 @@ function renderSettings() {
           <button class="quiet-button" id="s-miccal" type="button">Calibrate with microphone</button>
           <button class="quiet-button" id="s-calib" type="button">Tap calibration</button></div>
           <small id="calib-msg">Subtracted from every note. <b>Microphone</b> (most accurate): the iPad listens to its own clicks and to your piano, and compares that with the MIDI notes, so your playing accuracy does not matter. Use the iPad speaker and the piano's speakers (no headphones), in a quiet room. <b>Tap</b>: play a key exactly with 12 clicks.</small>
+        </div>
+        <div class="field"><span>Dynamics</span>
+          <div class="row"><button class="quiet-button" id="s-dyncal" type="button">Calibrate loudness with microphone</button>
+          ${settings.loudness ? '<button class="quiet-button" id="s-dynreset" type="button">Use MIDI velocity</button>' : ''}</div>
+          <small id="dyn-msg">${loudnessSummary()}</small>
+          <div id="dyn-chart">${settings.loudness ? loudnessChart(settings.loudness) : ''}</div>
         </div>
       </div>
     </section>
@@ -1395,6 +1404,14 @@ function renderSettings() {
   bindUsersPanel();
   $('#s-calib').onclick = calibrate;
   $('#s-miccal').onclick = () => void micCalibrate();
+  $('#s-dyncal').onclick = () => void dynCalibrate();
+  const dr = document.getElementById('s-dynreset');
+  if (dr)
+    dr.onclick = async () => {
+      settings.loudness = null;
+      await saveSettings();
+      renderSettings();
+    };
   $('#s-diag').onclick = renderTimingDiag;
   renderTimingDiag();
   $('#s-reset').onclick = () => {
@@ -1557,6 +1574,7 @@ async function micCalibrate() {
       show(0);
       micCal = {
         notes: [],
+        vels: [],
         onNote: () => {
           const n = micCal!.notes.length;
           show(Math.min(n, want));
@@ -1602,6 +1620,130 @@ async function micCalibrate() {
   } catch (e) {
     done();
     say(`Calibration failed: ${e instanceof Error ? e.message : String(e)}. Try again or use Tap calibration.`);
+  }
+}
+
+// ---------------------------------------------------------------- loudness calibration
+
+function loudnessSummary(): string {
+  const m = settings.loudness;
+  if (!m) {
+    return 'Not calibrated: dynamics are judged on MIDI velocity. Calibrating teaches the app how loud your piano actually gets per velocity (its touch curve), so evenness and accents are judged by sound.';
+  }
+  const range = Math.round(loudnessAt(m, 127) - loudnessAt(m, Math.max(1, Math.min(...m.v))));
+  return `Calibrated ${new Date(m.at).toLocaleDateString()}: velocity ${Math.round(Math.min(...m.v))}–${Math.round(Math.max(...m.v))} spans ${range} dB on this piano. Dynamics are judged by loudness.`;
+}
+
+/** Small chart: measured points and the fitted curve, loudness (dB) over velocity. */
+function loudnessChart(m: LoudnessModel): string {
+  const W = 320;
+  const H = 172;
+  const pad = { l: 34, r: 8, t: 18, b: 38 };
+  const top = loudnessAt(m, 127);
+  const ys = [...m.points.map((p) => p.db - top), loudnessAt(m, 1) - top, 0];
+  const lo = Math.floor(Math.min(...ys) / 10) * 10;
+  const x = (v: number) => pad.l + (v / 127) * (W - pad.l - pad.r);
+  const y = (d: number) => pad.t + ((0 - d) / (0 - lo)) * (H - pad.t - pad.b);
+  const curve = Array.from({ length: 64 }, (_, i) => {
+    const v = 1 + (i * 126) / 63;
+    return `${i ? 'L' : 'M'}${x(v).toFixed(1)},${y(loudnessAt(m, v) - top).toFixed(1)}`;
+  }).join('');
+  const grid = [];
+  for (let d = 0; d >= lo; d -= 10) grid.push(`<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(d)}" y2="${y(d)}" class="dc-grid"/><text x="${pad.l - 5}" y="${y(d) + 4}" text-anchor="end">${d}</text>`);
+  for (const v of [1, 32, 64, 96, 127]) grid.push(`<text x="${x(v)}" y="${H - 22}" text-anchor="middle">${v}</text>`);
+  const dots = m.points.map((p) => `<circle cx="${x(p.vel).toFixed(1)}" cy="${y(p.db - top).toFixed(1)}" r="3" class="dc-dot"/>`).join('');
+  return `<svg class="dyn-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Loudness per velocity">${grid.join('')}<path d="${curve}" class="dc-curve"/>${dots}<text x="4" y="10" class="dc-cap">dB</text><text x="${(pad.l + W - pad.r) / 2}" y="${H - 4}" text-anchor="middle" class="dc-cap">MIDI velocity</text></svg>`;
+}
+
+/**
+ * Loudness calibration: the player plays one key from very soft to very loud; each note's attack
+ * level from the microphone is paired with its MIDI velocity and a monotone curve is fitted.
+ */
+async function dynCalibrate() {
+  if (micBusy) return;
+  const msg = $('#dyn-msg');
+  const say = (h: string) => (msg.innerHTML = h);
+  micBusy = true;
+  stopAll();
+  const ctx = await audio.ready();
+  audio.setRecording(true);
+  const rec = new MicRecorder();
+  const offs: number[] = [];
+  let sampler = 0 as unknown as ReturnType<typeof setInterval>;
+  const done = () => {
+    clearInterval(sampler);
+    rec.stop();
+    audio.setRecording(false);
+    micCal = null;
+    micBusy = false;
+  };
+  try {
+    await rec.start(ctx);
+  } catch (e) {
+    done();
+    const denied = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    say(denied ? 'Microphone access was refused. Allow it for this site (in MIDIWeb: iPad Settings → MIDIWeb → Microphone) and try again.' : 'This browser gives no microphone access.');
+    return;
+  }
+  sampler = setInterval(() => offs.push(audio.perfAt(ctx.currentTime) - ctx.currentTime * 1000), 50);
+  const want = 20;
+  try {
+    rec.clear();
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(resolve, 60000);
+      const show = (n: number, vel?: number) =>
+        say(
+          `Play <b>middle C</b> ${want} times, about once a second: start <b>as soft as you can</b> (barely sounding) and get gradually louder until the last notes are <b>as loud as you can</b>. ` +
+            `<b>${n} / ${want}</b>${vel !== undefined ? ` · last velocity ${vel}` : ''}`,
+        );
+      show(0);
+      micCal = {
+        notes: [],
+        vels: [],
+        onNote: () => {
+          const n = micCal!.notes.length;
+          show(Math.min(n, want), micCal!.vels[n - 1]);
+          if (n >= want) {
+            clearTimeout(timeout);
+            setTimeout(resolve, 800);
+          }
+        },
+      };
+    });
+    const notes = micCal?.notes ?? [];
+    const vels = micCal?.vels ?? [];
+    const r = rec.take((t) => t * 1000);
+    const off = [...offs].sort((a, b) => a - b)[offs.length >> 1] ?? 0;
+    let clipped = 0;
+    const points: { vel: number; db: number }[] = [];
+    notes.forEach((t, i) => {
+      if (i > 0 && t - notes[i - 1] < 350) return;
+      const o = findOnset(r, t - off, 120, 300);
+      if (!o) return;
+      const lv = attackLevel(r, o.perf);
+      if (lv.clipped) clipped++;
+      else points.push({ vel: vels[i], db: lv.db });
+    });
+    done();
+    const model = fitLoudness(points);
+    if (!model) {
+      const vs = points.map((p) => p.vel);
+      say(
+        points.length < 8
+          ? `Only ${points.length} notes could be measured${clipped ? ` (${clipped} were too loud for the microphone — move the iPad a bit away from the piano)` : ''}. Leave about a second between notes and try again.`
+          : vs.length && Math.max(...vs) - Math.min(...vs) < 40
+            ? `The velocities only went from ${Math.min(...vs)} to ${Math.max(...vs)}. Start softer and end louder, then try again.`
+            : 'The loudness hardly changed between soft and loud notes. Is the piano playing through its own speakers? Try again in a quieter room.',
+      );
+      return;
+    }
+    settings.loudness = model;
+    await saveSettings();
+    renderSettings();
+    $('#dyn-msg').innerHTML = `<b>Saved.</b> ${loudnessSummary()}${clipped ? ` ${clipped} very loud notes overloaded the microphone and were left out.` : ''}`;
+  } catch (e) {
+    done();
+    say(`Calibration failed: ${e instanceof Error ? e.message : String(e)}.`);
   }
 }
 
