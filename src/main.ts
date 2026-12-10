@@ -206,7 +206,7 @@ function toggleGuide(open?: boolean) {
 
 /** The one big button: Start → Stop → Continue (straight into the next run). */
 function mainAction() {
-  if (mode === 'run' || mode === 'countin') return stopAll('Run stopped, nothing recorded.');
+  if (mode === 'run' || mode === 'countin') return stopChain() ? undefined : stopAll('Run stopped, nothing recorded.');
   if (mode === 'result' && lastStep) return continueFlow();
   void startRun();
 }
@@ -653,7 +653,8 @@ function showLive(vs: (LiveVerdict | null)[]) {
   el.style.left = `${x - w - 10 >= 0 ? x - w - 10 : x + 10}px`;
   el.style.top = `${parseFloat(c.style.top || '0') + 2}px`;
   clearTimeout(liveTimer);
-  liveTimer = window.setTimeout(() => el!.classList.remove('show'), 1100);
+  // Fully visible for half a second, then a slow fade (CSS) over the next second.
+  liveTimer = window.setTimeout(() => el!.classList.remove('show'), 500);
 }
 
 /** Tempos below this get soft ticks between the metronome clicks. */
@@ -668,51 +669,112 @@ function soundEnd(ex: Exercise, events = ex.events, slots = ex.slots): number {
   return Math.min(ex.totalBeats, end || ex.totalBeats);
 }
 
+/** A run that has been played and is waiting for its final score (while the next one plays). */
+interface PendingRun {
+  ex: Exercise;
+  t0Perf: number;
+  endAt: number;
+  played: PlayedNote[];
+}
+
+/** Auto-continue: a run scoring this much by its last bar flows straight into the next one. */
+const AUTO_SCORE = 75;
+/** At most this many runs in a row. */
+const CHAIN_MAX = 3;
+
+let pendingRun: PendingRun | null = null;
+let chainScores: number[] = [];
+let lastBg: { out: ScoreOutput; before: number; after: number; step: Step } | null = null;
+
 async function startRun(countInBars = 1) {
   if (!cur) return;
   stopAll();
   clearMarks();
   lastResult = null;
+  lastBg = null;
+  pendingRun = null;
+  chainScores = [];
   $('#results').hidden = true;
   const ctx = await audio.ready();
   audio.volume = settings.metronome;
   const { ex } = cur;
-  const beatSec = 60 / ex.bpm;
   const countIn = ex.beatsPerBar * countInBars;
-  const t0 = ctx.currentTime + 0.35 + countIn * beatSec;
-  const endBeat = soundEnd(ex);
-  // Below 60 BPM soft ticks between the beats (eighths or triplets) shorten the wait.
-  audio.clicks(t0, beatSec, -countIn, Math.ceil(endBeat - 1e-6), ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM ? beatTicks(ex) : undefined);
+  const t0 = ctx.currentTime + 0.35 + countIn * (60 / ex.bpm);
+  scheduleClicks(ex, t0, -countIn, Math.ceil(soundEnd(ex) - 1e-6));
   audio.resetClock();
-  t0Perf = audio.perfAt(t0);
+  notesDuringRun = 0;
+  feedback('');
+  $('#score-wrap').scrollTo({ top: 0 });
+  runLoop(ex, t0, countIn, 1);
+}
+
+function scheduleClicks(ex: Exercise, t0: number, from: number, to: number) {
+  // Below 60 BPM soft ticks between the beats (eighths or triplets) shorten the wait.
+  audio.clicks(t0, 60 / ex.bpm, from, to, ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM ? beatTicks(ex) : undefined);
+}
+
+/** The exercise cut at `beats` (for a provisional score of what has been played so far). */
+function truncated(ex: Exercise, beats: number): Exercise {
+  return {
+    ...ex,
+    events: ex.events.filter((e) => e.beat < beats - 1e-6),
+    slots: ex.slots?.filter((sl) => sl.beat < beats - 1e-6),
+    totalBeats: beats,
+  };
+}
+
+function showAutoNext(text: string | null) {
+  let el = document.getElementById('auto-next');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'auto-next';
+    el.className = 'auto-next';
+    $('#score-wrap').appendChild(el);
+  }
+  el.hidden = !text;
+  if (text) el.textContent = text;
+}
+
+/**
+ * Play one run whose beat 0 is at ctx time `t0` (after `countIn` beats of count-in, 0 for a run
+ * that follows another without a break). `n` = position in the chain of runs.
+ */
+function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
+  const beatMs = 60000 / ex.bpm;
+  const endBeat = soundEnd(ex);
+  t0Perf = n === 1 ? audio.perfAt(t0) : audio.stablePerfAt(t0);
   startLagMonitor();
   played = [];
   live = settings.liveFeedback ? new LiveJudge(ex) : null;
   liveRep = 0;
   liveRank.clear();
   hideLive();
-  mode = 'countin';
+  mode = countIn > 0 ? 'countin' : 'run';
   syncButtons();
-  feedback('');
-  $('#score-wrap').scrollTo({ top: 0 });
   const ci = $('#count-in');
   const ciNum = ci.querySelector('span')!;
-  const beatMs = beatSec * 1000;
   // Safety net: whatever the clocks say, stop after the expected wall-clock duration.
   const wallStart = now();
-  const wallEnd = wallStart + (0.35 * 1000 + (countIn + endBeat) * beatMs) + Math.max(1500, 2 * beatMs);
-  if (Math.abs(t0Perf - (wallStart + 350 + countIn * beatMs)) > 1000) t0Perf = wallStart + 350 + countIn * beatMs;
-  notesDuringRun = 0;
+  const lead = Math.max(0, t0Perf - wallStart);
+  const wallEnd = wallStart + lead + endBeat * beatMs + Math.max(1500, 2 * beatMs) + 1000;
+  if (n === 1 && Math.abs(t0Perf - (wallStart + 350 + countIn * beatMs)) > 1000) t0Perf = wallStart + 350 + countIn * beatMs;
   // Short grace after the last note: enough for a late last note and its release, no dead beat.
-  const endAt = Math.min(wallEnd, t0Perf + endBeat * beatMs + 350 + 0.25 * beatMs);
+  const endAt = () => Math.min(wallEnd, t0Perf + endBeat * beatMs + 350 + 0.25 * beatMs);
+  // Auto-continue is decided at the start of the last bar, from what has been played so far.
+  const bpb = ex.beatsPerBar;
+  const decideAt = ex.totalBeats > bpb ? ex.totalBeats - bpb : ex.totalBeats / 2;
+  let decided = false;
+  let next: { ex: Exercise; t0: number; t0Perf: number } | null = null;
+  const firstBeat = Math.min(...ex.events.map((e) => e.beat), ...(ex.slots ?? []).map((sl) => sl.beat), ex.totalBeats);
   const tick = () => {
     const t = now();
     const beat = (t - t0Perf) / beatMs;
     if (beat < 0) {
-      ci.hidden = false;
+      ci.hidden = !(countIn > 0);
       ciNum.textContent = String(Math.max(1, Math.floor(beat + countIn) + 1));
       audio.sampleClock();
     } else {
+      audio.sampleClock();
       if (mode === 'countin') {
         mode = 'run';
         ci.hidden = true;
@@ -738,40 +800,74 @@ async function startRun(countInBars = 1) {
           clearMarks();
           liveRank.clear();
         }
-        showLive(live.sweep((t - t0Perf) - settings.latencyMs));
+        showLive(live.sweep(t - t0Perf - settings.latencyMs));
+      }
+      // Chained run but nothing played since its start: the player stopped, so end the chain.
+      if (n > 1 && !played.length && beat > firstBeat + 2 && !pendingRun) {
+        stopChain(false);
+        return;
+      }
+      if (!decided && beat >= decideAt) {
+        decided = true;
+        next = planNext(ex, t0, n);
       }
     }
-    if (t >= endAt) return finishRun();
+    // The previous run of the chain gets its final score once its last note is over.
+    if (pendingRun && t >= pendingRun.endAt) void finishPending();
+    if (mode !== 'run' && mode !== 'countin') return; // stopped (e.g. mastered while chaining)
+    if (next && t >= next.t0Perf - Math.min(150, 0.25 * beatMs)) {
+      // Hand over: this run is scored in the background, the next one takes the notes from now on.
+      pendingRun = { ex, t0Perf, endAt: endAt(), played };
+      stopLagMonitor();
+      const nx = next;
+      next = null;
+      cur!.ex = nx.ex;
+      $('#ex-bpm').textContent = String(nx.ex.bpm);
+      clearMarks();
+      runLoop(nx.ex, nx.t0, 0, n + 1);
+      setTimeout(() => showAutoNext(null), 1200);
+      return;
+    }
+    if (!next && t >= endAt()) return finishRun();
     raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
 }
 
-async function finishRun() {
-  stopLagMonitor();
-  live = null;
-  hideLive();
-  if (!cur) return;
-  cancelAnimationFrame(raf);
-  $('#cursor').hidden = true;
-  $('#count-in').hidden = true;
-  const t = now();
-  for (const p of played) if (p.off === null) p.off = t - t0Perf - settings.latencyMs;
-  const { ex, family } = cur;
-  if (!played.length) {
-    mode = 'idle';
-    syncButtons();
-    feedback(
-      notesDuringRun
-        ? `${notesDuringRun} notes arrived but could not be timed. Please tell the developer which browser this is.`
-        : 'No notes arrived. Check the MIDI connection (top right) and try again.',
-      'error',
-    );
-    return;
-  }
+/**
+ * At the last bar: score what has been played so far. Good enough (and the exercise would not be
+ * finished by this run anyway) → schedule the next run right after this one, at the tempo this
+ * run would lead to. Returns the plan, or null.
+ */
+function planNext(ex: Exercise, t0: number, n: number): { ex: Exercise; t0: number; t0Perf: number } | null {
+  if (!settings.autoContinue || n >= CHAIN_MAX || !cur || !item || !played.length) return null;
+  const beatMs = 60000 / ex.bpm;
+  const cutBeat = ex.totalBeats > ex.beatsPerBar ? ex.totalBeats - ex.beatsPerBar : ex.totalBeats / 2;
+  const nowRel = now() - t0Perf - settings.latencyMs;
+  const so = played
+    .filter((p) => p.on < cutBeat * beatMs - 20)
+    .map((p) => ({ ...p, vel: mapVel(p.vel), off: p.off ?? nowRel }));
+  const prov = scoreRun(truncated(ex, cutBeat), so, settings.passThreshold);
+  if (prov.scores.overall < AUTO_SCORE) return null;
+  // What would this run lead to? (On a copy: the real outcome is applied when it is scored.)
+  const sim: Item = JSON.parse(JSON.stringify(item));
+  const step = applyRun(sim, ex, prov.scores, settings.passThreshold, settings.minutesPerItem * 60);
+  if (step.done) return null;
+  const nextEx = repeated(sim);
+  const t0n = t0 + (ex.totalBeats * 60) / ex.bpm;
+  // Fill the rest of this run (a trailing rest) and the whole next run with clicks.
+  scheduleClicks(ex, t0, Math.ceil(soundEnd(ex) - 1e-6), ex.totalBeats);
+  scheduleClicks(nextEx, t0n, 0, Math.ceil(soundEnd(nextEx) - 1e-6));
+  showAutoNext(`↻ Continuing · run ${n + 1} of ${CHAIN_MAX}${nextEx.bpm !== ex.bpm ? ` · ${nextEx.bpm} BPM` : ''}`);
+  return { ex: nextEx, t0: t0n, t0Perf: audio.stablePerfAt(t0n) };
+}
+
+/** Close open notes, score, update levels and the curriculum, save. */
+function scoreAndRecord(ex: Exercise, notes: PlayedNote[], openUntil: number) {
+  const family = cur!.family;
+  for (const p of notes) if (p.off === null) p.off = openUntil;
   // With a loudness calibration, dynamics are judged on how loud notes sound, not on raw velocity.
-  const out = scoreRun(ex, played.map((p) => ({ ...p, vel: mapVel(p.vel) })), settings.passThreshold);
-  lastResult = out;
+  const out = scoreRun(ex, notes.map((p) => ({ ...p, vel: mapVel(p.vel) })), settings.passThreshold);
   noteRun(skill, family.id, keyId(ex.key), out.scores);
   const it = item!;
   const wasReview = !!it.reviewing;
@@ -809,15 +905,93 @@ async function finishRun() {
     user: uid(),
   };
   runs.push(rec);
+  chainScores.push(out.scores.overall);
+  void store.addRun(rec).then(() => store.saveSkill(skill, uid())).then(saveLib);
+  updateLevelPanel();
+  return { out, step, before, after };
+}
+
+/** Final score of the previous run of a chain, while the next one is playing. */
+async function finishPending() {
+  const r = pendingRun;
+  pendingRun = null;
+  if (!r || !cur) return;
+  if (!r.played.length) return;
+  const res = scoreAndRecord(r.ex, r.played, r.endAt - r.t0Perf - settings.latencyMs);
+  lastBg = res;
+  if (res.step.done) {
+    // Finished by this run after all (e.g. mastered, or its time is up): stop the next one.
+    cancelAnimationFrame(raf);
+    stopLagMonitor();
+    audio.stopAll();
+    live = null;
+    hideLive();
+    showAutoNext(null);
+    $('#cursor').hidden = true;
+    cur.ex = r.ex;
+    $('#ex-bpm').textContent = String(r.ex.bpm);
+    endChain(res);
+    return;
+  }
+  // Keep the exercise's tempo in step with what is being played now.
+  if (item && !item.reviewing) item.bpm = cur.ex.bpm;
+  feedback(`Run ${chainScores.length}: ${res.out.scores.overall}. ${res.step.message}`);
+}
+
+function endChain(res: { out: ScoreOutput; before: number; after: number; step: Step }) {
+  lastResult = res.out;
+  lastStep = res.step;
   mode = 'result';
   syncButtons();
-  lastStep = step;
-  syncButtons();
-  showResults(out, before, after, step);
-  updateLevelPanel();
-  await store.addRun(rec);
-  await store.saveSkill(skill, uid());
-  await saveLib();
+  showResults(res.out, res.before, res.after, res.step);
+}
+
+async function finishRun() {
+  stopLagMonitor();
+  live = null;
+  hideLive();
+  showAutoNext(null);
+  if (!cur) return;
+  cancelAnimationFrame(raf);
+  $('#cursor').hidden = true;
+  $('#count-in').hidden = true;
+  if (pendingRun) await finishPending();
+  if (mode === 'result') return;
+  const t = now();
+  const { ex } = cur;
+  if (!played.length) {
+    if (lastBg) return endChain(lastBg);
+    mode = 'idle';
+    syncButtons();
+    feedback(
+      notesDuringRun
+        ? `${notesDuringRun} notes arrived but could not be timed. Please tell the developer which browser this is.`
+        : 'No notes arrived. Check the MIDI connection (top right) and try again.',
+      'error',
+    );
+    return;
+  }
+  endChain(scoreAndRecord(ex, played, t - t0Perf - settings.latencyMs));
+}
+
+/** Stop pressed during a chain: runs already played are kept, the one in progress is dropped. */
+function stopChain(byUser = true): boolean {
+  if (!pendingRun && !lastBg) return false;
+  cancelAnimationFrame(raf);
+  stopLagMonitor();
+  audio.stopAll();
+  live = null;
+  hideLive();
+  showAutoNext(null);
+  $('#cursor').hidden = true;
+  if (pendingRun) {
+    const r = pendingRun;
+    pendingRun = null;
+    cur!.ex = r.ex;
+    endChain(scoreAndRecord(r.ex, r.played, r.endAt - r.t0Perf - settings.latencyMs));
+  } else endChain(lastBg!);
+  if (byUser) feedback('Stopped. The runs before this one were kept.');
+  return true;
 }
 
 function paintResults(out: ScoreOutput) {
@@ -848,6 +1022,10 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
   }
   if (s.syncMs !== null) notes.push(`<li>Hands together: <b>${s.syncMs} ms</b> apart on shared beats</li>`);
   if (s.velocityCv !== null) notes.push(`<li>Velocity spread: <b>${Math.round(s.velocityCv * 100)} %</b>${cur?.ex.dynamics === 'shape' ? ' within each dynamic level' : ''}</li>`);
+  if (chainScores.length > 1) {
+    const avg = Math.round(chainScores.reduce((a, b) => a + b, 0) / chainScores.length);
+    notes.unshift(`<li>${chainScores.length} runs in a row: <b>${chainScores.join(' · ')}</b>, average <b>${avg}</b>. This is the last one.</li>`);
+  }
   const units = s.matched + s.missed;
   const perMistake = units ? Math.min(100, Math.round((MISTAKE_WEIGHT * 100) / units)) : 0;
   notes.unshift(
@@ -934,11 +1112,23 @@ function onNote(m: NoteMsg) {
     const t = m.t - t0Perf - settings.latencyMs;
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
     if (m.type === 'on' && live) showLive([live.onNote(m.midi, mapVel(m.vel), t)]);
-    else {
+    else if (m.type === 'off') {
+      let found = false;
       for (let i = played.length - 1; i >= 0; i--) {
         if (played[i].midi === m.midi && played[i].off === null) {
           played[i].off = t;
+          found = true;
           break;
+        }
+      }
+      // A note held over from the previous run of a chain.
+      if (!found && pendingRun) {
+        const pr = pendingRun;
+        for (let i = pr.played.length - 1; i >= 0; i--) {
+          if (pr.played[i].midi === m.midi && pr.played[i].off === null) {
+            pr.played[i].off = m.t - pr.t0Perf - settings.latencyMs;
+            break;
+          }
         }
       }
     }
@@ -1299,6 +1489,7 @@ function renderSettings() {
       <div class="form-grid">
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
         <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
+        <label class="check"><input id="s-auto" type="checkbox"${settings.autoContinue ? ' checked' : ''}> Keep going: a run at ${AUTO_SCORE}+ by its last bar flows straight into the next one (up to ${CHAIN_MAX} in a row)</label>
         <label class="check"><input id="s-live" type="checkbox"${settings.liveFeedback ? ' checked' : ''}> Live feedback while playing (wrong, missed, early, late, too loud, too soft)</label>
         <label class="field"><span>Repetitions per run</span>
           <select id="s-reps">${opt('auto', 'Auto: up to 4× for short patterns, about 30 s per run', String(settings.reps))}${opt('1', 'Once', String(settings.reps))}${opt('2', 'Up to 2×', String(settings.reps))}${opt('4', 'Up to 4×', String(settings.reps))}</select>
@@ -1368,6 +1559,10 @@ function renderSettings() {
       cur!.ex = repeated(item);
       lastResult = null;
     }
+  };
+  ($('#s-auto') as HTMLInputElement).onchange = (e) => {
+    settings.autoContinue = (e.target as HTMLInputElement).checked;
+    void saveSettings();
   };
   ($('#s-live') as HTMLInputElement).onchange = (e) => {
     settings.liveFeedback = (e.target as HTMLInputElement).checked;

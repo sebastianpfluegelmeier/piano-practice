@@ -36,6 +36,10 @@ A new player picks where to start. These are starting points on one path, not se
 - **Intermediate**: the normal track below (the original starting point). It counts as advanced once every type is unlocked.
 - **Advanced**: everything unlocked, starts at stage 3 of every type (more keys, hands together, staccato and dynamics), levels start at 3.0.
 
+## Practice flow
+
+- **Keep going:** at the start of a run's last bar the app scores what has been played so far. At 75+ (and if the exercise is not finished by this run) a badge says "Continuing", and the next run starts right after this one, without a count-in and at the tempo this run leads to. Up to 3 runs in a row; the result shows all of them and their average. Messing up the last bar does not stop it. Stop keeps the runs already played; stopping to play ends the chain after about two beats. Can be turned off in Settings.
+
 ## Timing and latency
 
 - **Latency calibration with the microphone** (Settings → Calibrate with microphone): the iPad records its own metronome clicks (output + microphone delay), then a few piano notes together with their MIDI timestamps (microphone delay − MIDI delay). The difference is the latency, and the microphone's own delay cancels out, so how precisely you play doesn't matter. Needs the iPad speaker and the piano's speakers (no headphones). The tap calibration is still there as a fallback.
