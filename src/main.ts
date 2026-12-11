@@ -12,7 +12,7 @@ import {
   type Library, type Item, type Step, available, emptyLibrary, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
   planBlock, unlockedFamilies, nextUnlock, masteredCount, stageOf, stageMastered, CLEAN_NEEDED, REVIEW_DAYS,
   MAX_ATTEMPTS, MAX_ATTEMPTS_SHORT, SHORT_RUN_SECONDS, maybeGraduate, graduationLeft, phaseOf,
-  ENTRY_NAMES, INITIAL_BY_ENTRY, GRADUATE_AFTER, type Entry, CHALLENGES, challengeOf, type Challenge,
+  ENTRY_NAMES, INITIAL_BY_ENTRY, GRADUATE_AFTER, rateDifficulty, type Entry, CHALLENGES, challengeOf, type Challenge,
 } from './curriculum';
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
@@ -158,6 +158,8 @@ function practiceSkeleton() {
       <button class="quiet-button" id="btn-listen" type="button">Listen</button>
       <button class="quiet-button" id="btn-try" type="button">Try it</button>
       <p class="feedback" id="feedback" aria-live="polite"></p>
+      <button class="quiet-button rate-btn" id="btn-easy" type="button" title="Too easy: raise my level for this type and give me a new one">Too easy</button>
+      <button class="quiet-button rate-btn" id="btn-hard" type="button" title="Too hard: lower my level for this type and give me a new one">Too hard</button>
       <button class="quiet-button" id="btn-next" type="button">Skip</button>
       <button class="primary-button" id="btn-start" type="button">Start</button>
     </div>
@@ -176,6 +178,18 @@ function practiceSkeleton() {
     void saveLib();
     loadCurrent('Skipped. It comes back tomorrow.');
   };
+  const rate = (dir: 1 | -1) => {
+    stopAll();
+    if (!item || !cur) return;
+    const name = cur.family.name;
+    const { before, after } = rateDifficulty(lib, skill, item, dir);
+    lastResult = null;
+    void saveLib();
+    void store.saveSkill(skill, uid());
+    loadCurrent(`${dir > 0 ? 'Harder' : 'Easier'}: ${name} level ${fmtLevel(before)} → ${fmtLevel(after)}. Here is a new one.`);
+  };
+  $('#btn-easy').onclick = () => rate(1);
+  $('#btn-hard').onclick = () => rate(-1);
   $('#btn-guide').onclick = () => toggleGuide();
   $('#tempo-down').onclick = () => changeTempo(-1);
   $('#tempo-up').onclick = () => changeTempo(1);
@@ -509,6 +523,8 @@ function syncButtons() {
   (listen as HTMLButtonElement).disabled = busy;
   (tryB as HTMLButtonElement).disabled = busy;
   ($('#btn-next') as HTMLButtonElement).disabled = busy;
+  ($('#btn-easy') as HTMLButtonElement).disabled = busy;
+  ($('#btn-hard') as HTMLButtonElement).disabled = busy;
   ($('#tempo-down') as HTMLButtonElement).disabled = busy || !!(cur && cur.ex.bpm <= cur.family.tempo.min);
   ($('#tempo-up') as HTMLButtonElement).disabled = busy || !!(cur && cur.ex.bpm >= cur.family.tempo.max);
 }

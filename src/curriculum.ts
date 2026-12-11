@@ -725,6 +725,39 @@ export function skipItem(item: Item, now = Date.now()) {
   item.dueAt = now + DAY;
 }
 
+/** How much "too easy" / "too hard" moves the player's level for that exercise type. */
+export const LEVEL_NUDGE = 0.3;
+
+/**
+ * The player says the current exercise is too easy (+1) or too hard (-1): move their level for this
+ * type by LEVEL_NUDGE and replace the exercise with a new one at the new level (same block slot).
+ * Too easy counts the exercise as mastered. Too hard: an exercise with runs on it is parked for a
+ * month (its history stays); an untouched one is dropped.
+ */
+export function rateDifficulty(lib: Library, skill: SkillState, item: Item, dir: 1 | -1, now = Date.now()): { before: number; after: number } {
+  const f = item.family;
+  const before = f === 'piece' ? pieceLevel(skill) : ratingOf(skill, f);
+  const after = Math.max(0.3, Math.round((before + dir * LEVEL_NUDGE) * 100) / 100);
+  skill.ratings[f] = after;
+  if (dir > 0) {
+    // Too easy counts as mastered (that also moves the type's stage on); review in a week.
+    item.status = 'mastered';
+    item.masteredAt ??= now;
+    item.parked = false;
+    item.reviewing = false;
+    item.intervalIdx = 2;
+    item.dueAt = now + REVIEW_DAYS[2] * DAY;
+  } else if (item.attempts === 0 && item.status === 'learning' && item.bestScore === 0) lib.items = lib.items.filter((i) => i !== item);
+  else {
+    item.reviewing = false;
+    if (item.status === 'learning') item.parked = true;
+    item.dueAt = now + 30 * DAY;
+  }
+  const b = lib.session.block;
+  if (b && b.slots[b.index] === item.id) b.slots[b.index] = null;
+  return { before, after };
+}
+
 // ---------------------------------------------------------------- blocks
 
 const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm', 'Reading', 'Studies', 'Pieces'];

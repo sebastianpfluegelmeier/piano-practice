@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  newItem,
   emptyLibrary, planBlock, currentItem, advance, applyRun, exerciseOf, unlockedFamilies, nextUnlock,
   gate, allowedKeys, stageMastered, START_FAMILIES, BLOCK_SIZE, MAX_ATTEMPTS, type Library,
 } from '../src/curriculum';
@@ -264,4 +265,43 @@ describe('no repeats', () => {
       expect(new Set(sigs).size, fam).toBeGreaterThanOrEqual(5);
     }
   });
+});
+
+describe('too easy / too hard', () => {
+  it('moves the level for that type and replaces the exercise with an easier / harder one', async () => {
+    const { emptyLibrary, currentItem, rateDifficulty, planBlock } = await import('../src/curriculum');
+    const { emptySkill } = await import('../src/skill');
+    const { makeRng } = await import('../src/rng');
+    const avg = (dir: 1 | -1) => {
+      let sum = 0;
+      for (let s = 0; s < 30; s++) {
+        const lib = emptyLibrary('intermediate');
+        // A few mastered sight-reading exercises (stage 2 or so), level 1.3 as in real use.
+        for (let k = 0; k < 2; k++) {
+          const done = currentItemFor(lib, k);
+          done.status = 'mastered';
+          done.masteredAt = 1;
+        }
+        lib.session.block = null;
+        const skill = { ...emptySkill(), ratings: { reading: 1.3 } };
+        lib.session.block = { ...planBlock(lib, skill, ['reading'], makeRng(s)), family: 'reading' };
+        const first = currentItem(lib, skill, makeRng(s + 1), s)!;
+        const { before, after } = rateDifficulty(lib, skill, first, dir);
+        expect(after).toBeCloseTo(before + dir * 0.3, 5);
+        if (dir < 0) expect(lib.items).not.toContain(first);
+        else expect(first.status).toBe('mastered');
+        const next = currentItem(lib, skill, makeRng(s + 2), s + 100)!;
+        expect(next.id).not.toBe(first.id);
+        expect(next.family).toBe('reading');
+        sum += next.difficulty;
+      }
+      return sum / 30;
+    };
+    expect(avg(-1)).toBeLessThan(avg(1) - 0.3);
+  });
+  function currentItemFor(lib: ReturnType<typeof import('../src/curriculum').emptyLibrary>, k: number) {
+    const it = newItem(lib, emptySkill(), 'reading', makeRng(k + 50), k);
+    lib.items.push(it);
+    return it;
+  }
 });
