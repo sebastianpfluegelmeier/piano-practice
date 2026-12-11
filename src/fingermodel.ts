@@ -1,0 +1,222 @@
+// Suggested fingering for one hand: a port of tools/pieces/fingering.py (see there for the model).
+// Second-order Viterbi over note groups (single notes / chords) with a hand-span cost model after
+// Parncutt et al. (1997). Given fingers are fixed points. The left hand is the mirror image.
+
+import type { Hand, NoteEvent } from './types';
+
+type Span = [number, number, number, number, number, number];
+const SPANS: Record<string, Span> = {
+  '1-2': [-5, -3, 1, 5, 8, 10],
+  '1-3': [-4, -2, 3, 7, 10, 12],
+  '1-4': [-3, -1, 5, 9, 12, 14],
+  '1-5': [-1, 1, 7, 10, 13, 15],
+  '2-3': [1, 1, 1, 2, 3, 5],
+  '2-4': [1, 1, 3, 4, 5, 7],
+  '2-5': [2, 2, 5, 6, 8, 10],
+  '3-4': [1, 1, 1, 2, 2, 4],
+  '3-5': [1, 1, 3, 4, 5, 7],
+  '4-5': [1, 1, 1, 2, 3, 5],
+};
+const NATURAL: Record<string, number> = { '1-2': 2, '1-3': 4, '1-4': 5, '1-5': 7, '2-3': 2, '2-4': 3, '2-5': 5, '3-4': 1.5, '3-5': 3.5, '4-5': 2 };
+const CROSS: Record<number, number> = { 2: 1, 3: 0, 4: 1.5, 5: 6 };
+const black = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+
+function spanCost(fa: number, pa: number, fb: number, pb: number, relaxed = false): number {
+  if (fa === fb) return pa === pb ? 0 : 20;
+  if (fa > fb) [fa, pa, fb, pb] = [fb, pb, fa, pa];
+  const d = pb - pa;
+  const [minPrac, minComf, minRel, maxRel, maxComf, maxPrac] = SPANS[`${fa}-${fb}`];
+  let c = 0;
+  if (d > maxComf) c += 2 * (d - maxComf);
+  if (d < minComf) c += 2 * (minComf - d);
+  if (fa === 1 && d < 0 && !relaxed) {
+    c += 3 + Math.max(0, -d - 2) + CROSS[fb];
+  } else {
+    c += (relaxed ? 0.2 : 0.35) * Math.abs(d - NATURAL[`${fa}-${fb}`]);
+    if (!relaxed && d > maxRel) c += d - maxRel;
+    if (!relaxed && d < minRel) c += (fa === 1 ? 2 : 0.6) * (minRel - d);
+  }
+  if (d > maxPrac) c += 10 + 3 * (d - maxPrac);
+  if (d < minPrac) c += 10 + 3 * (minPrac - d);
+  return c;
+}
+
+function combos(k: number, from = 1): number[][] {
+  if (k === 0) return [[]];
+  const out: number[][] = [];
+  for (let f = from; f <= 5; f++) for (const rest of combos(k - 1, f + 1)) out.push([f, ...rest]);
+  return out;
+}
+
+export interface FingerGroup {
+  pitches: number[]; // ascending, unique
+  given: Map<number, number>;
+  weight: number; // how much the move from the previous group counts
+}
+
+function unitCost(ps: number[], fs: number[], mirror: (p: number) => number): number {
+  let c = 0;
+  ps.forEach((p, i) => {
+    const f = fs[i];
+    if (f >= 4) c += 0.5;
+    if (f === 1 && black(p)) c += 3;
+    if (f === 5 && black(p) && ps.length === 1) c += 1;
+  });
+  for (let i = 0; i < ps.length - 1; i++) c += spanCost(fs[i], mirror(ps[i]), fs[i + 1], mirror(ps[i + 1]), true);
+  return c;
+}
+
+function moveCost(pp: number[], pf: number[], p: number[], f: number[], mirror: (x: number) => number, w: number): number {
+  let c = 0;
+  let sum = 0;
+  let n = 0;
+  pp.forEach((a, i) =>
+    p.forEach((b, j) => {
+      if (pf[i] !== f[j]) {
+        sum += spanCost(pf[i], mirror(a), f[j], mirror(b));
+        n++;
+      } else if (a !== b) c += 20 * w + 1;
+    }),
+  );
+  c += (n ? sum / n : 0) * w;
+  if (pp.length === 1 && p.length === 1) {
+    for (const [fx, px, py] of [[f[0], p[0], pp[0]], [pf[0], pp[0], p[0]]]) if (black(px) && !black(py)) c += fx === 1 ? 2 : fx === 5 ? 1 : 0;
+    if (pf[0] === 3 && f[0] === 4) c += 0.2 + (!black(pp[0]) && black(p[0]) ? 0.5 : 0);
+    const [fa, fb, pa, pb] = [pf[0], f[0], pp[0], p[0]];
+    if ((fa === 1 || fb === 1) && fa !== fb && (fb - fa) * (mirror(pb) - mirror(pa)) < 0) {
+      const [thumbKey, otherKey] = fa === 1 ? [pa, pb] : [pb, pa];
+      if (black(thumbKey) === black(otherKey)) c += 1;
+      else if (black(thumbKey) && mirror(thumbKey) > mirror(otherKey)) c += 3;
+    }
+  }
+  return c;
+}
+
+function triCost(ps: number[], fs: number[], mirror: (x: number) => number): number {
+  const [p1, p2, p3] = ps.map(mirror);
+  const [f1, f2, f3] = fs;
+  const between = Math.min(p1, p3) < p2 && p2 < Math.max(p1, p3);
+  let size: number;
+  let beyond: boolean;
+  let natural = 0;
+  if (f1 === f3) {
+    size = Math.abs(p3 - p1);
+    beyond = size > 0;
+  } else {
+    const [a, pa, b, pb] = f1 < f3 ? [f1, p1, f3, p3] : [f3, p3, f1, p1];
+    const d = pb - pa;
+    const [minPrac, minComf, , , maxComf, maxPrac] = SPANS[`${a}-${b}`];
+    size = d > maxComf ? d - maxComf : d < minComf ? minComf - d : 0;
+    beyond = d > maxPrac || d < minPrac;
+    if (size === 0) natural = 0.2 * Math.abs(d - NATURAL[`${a}-${b}`]);
+  }
+  return natural + (size > 0 ? size + (f2 === 1 && between && beyond ? 2 : 1) : 0);
+}
+
+/** Finger tuples per group (null for a group that can't be fingered, > 5 notes). */
+export function suggestFingers(groups: FingerGroup[], hand: Hand): (number[] | null)[] {
+  const mirror = hand === 'R' ? (p: number) => p : (p: number) => -p;
+  const result: (number[] | null)[] = groups.map(() => null);
+  let i = 0;
+  while (i < groups.length) {
+    let j = i;
+    while (j < groups.length && groups[j].pitches.length <= 5) j++;
+    if (j > i) viterbi(groups.slice(i, j), hand, mirror).forEach((s, k) => (result[i + k] = s));
+    i = j + 1;
+  }
+  return result;
+}
+
+function viterbi(gs: FingerGroup[], hand: Hand, mirror: (x: number) => number): number[][] {
+  const layers = gs.map((g) => {
+    let sts = combos(g.pitches.length).map((c) => (hand === 'R' ? c : [...c].reverse()));
+    if (g.given.size) {
+      const fixed = sts.filter((s) => g.pitches.every((p, k) => (g.given.get(p) ?? s[k]) === s[k]));
+      if (fixed.length) sts = fixed;
+    }
+    return sts;
+  });
+  const unit = gs.map((g, k) => layers[k].map((s) => unitCost(g.pitches, s, mirror)));
+  if (gs.length === 1) return [layers[0][unit[0].indexOf(Math.min(...unit[0]))]];
+  const move = (k: number, a: number[], b: number[]) => moveCost(gs[k - 1].pitches, a, gs[k].pitches, b, mirror, gs[k].weight);
+  const single = gs.map((g) => g.pitches.length === 1);
+  // D[a][b]: best cost with group k-1 in state a and group k in state b.
+  let D = layers[0].map((a, ai) => layers[1].map((b, bi) => unit[0][ai] + unit[1][bi] + move(1, a, b)));
+  const backs: number[][][] = [];
+  for (let k = 2; k < gs.length; k++) {
+    const w = Math.min(gs[k - 1].weight, gs[k].weight);
+    const tri = single[k - 2] && single[k - 1] && single[k];
+    const ps = tri ? [gs[k - 2].pitches[0], gs[k - 1].pitches[0], gs[k].pitches[0]] : [];
+    const ND: number[][] = [];
+    const bk: number[][] = [];
+    layers[k - 1].forEach((b, bi) => {
+      ND.push([]);
+      bk.push([]);
+      layers[k].forEach((c, ci) => {
+        const base = move(k, b, c) + unit[k][ci];
+        let best = Infinity;
+        let arg = 0;
+        layers[k - 2].forEach((a, ai) => {
+          const t = D[ai][bi] + (tri ? w * triCost(ps, [a[0], b[0], c[0]], mirror) : 0);
+          if (t < best) {
+            best = t;
+            arg = ai;
+          }
+        });
+        ND[bi][ci] = best + base;
+        bk[bi][ci] = arg;
+      });
+    });
+    D = ND;
+    backs[k] = bk;
+  }
+  let bestV = Infinity;
+  let a = 0;
+  let b = 0;
+  D.forEach((row, ai) => row.forEach((v, bi) => v < bestV && ((bestV = v), (a = ai), (b = bi))));
+  const idx = [a, b];
+  for (let k = gs.length - 1; k >= 2; k--) idx.unshift(backs[k][idx[0]][idx[1]]);
+  return idx.map((s, k) => layers[k][s]);
+}
+
+/** Fill in fingers for notes that have none (fingers already written stay, as fixed points). */
+export function addFingering(events: NoteEvent[]): NoteEvent[] {
+  const out = events.map((e) => ({ ...e }));
+  for (const hand of ['R', 'L'] as Hand[]) {
+    const struck = out.filter((e) => e.hand === hand && !e.tied);
+    if (!struck.length || struck.every((e) => e.finger)) continue;
+    const byBeat = new Map<number, NoteEvent[]>();
+    for (const e of struck) {
+      const k = Math.round(e.beat * 1e4);
+      byBeat.set(k, [...(byBeat.get(k) ?? []), e]);
+    }
+    const onsets = [...byBeat.keys()].sort((x, y) => x - y);
+    const ends = onsets.map((k) => Math.max(...byBeat.get(k)!.map((e) => e.beat + e.dur)));
+    const groups: FingerGroup[] = onsets.map((k, i) => {
+      const es = byBeat.get(k)!;
+      const on = k / 1e4;
+      let weight = 1;
+      if (i > 0) {
+        const gap = on - ends[i - 1];
+        const ioi = on - onsets[i - 1] / 1e4;
+        weight = gap > 0.12 ? 0.35 : ioi >= 2 ? 0.6 : 1;
+      }
+      return {
+        pitches: [...new Set(es.map((e) => e.midi))].sort((x, y) => x - y),
+        given: new Map(es.filter((e) => e.finger).map((e) => [e.midi, e.finger!])),
+        weight,
+      };
+    });
+    suggestFingers(groups, hand).forEach((fs, i) => {
+      if (!fs) return;
+      const g = groups[i];
+      const used = new Set(g.given.values());
+      for (const e of byBeat.get(onsets[i])!) {
+        if (e.finger) continue;
+        const f = fs[g.pitches.indexOf(e.midi)];
+        if (!used.has(f)) e.finger = f;
+      }
+    });
+  }
+  return out;
+}
