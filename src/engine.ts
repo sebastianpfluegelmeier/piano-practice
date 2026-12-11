@@ -27,26 +27,48 @@ export function bpmFor(f: Family, p: unknown, td: number): number {
   return Math.min(f.tempo.max, Math.max(f.tempo.min, Math.round(raw / step) * step));
 }
 
-/** The left hand stays where a left hand plays: below about E4, not lower than A1. */
+/** The left hand stays where a left hand plays: below about E4 and below the right hand, not lower than A1. */
 const LH_TOP = 64;
 const LH_FLOOR = 33;
+/** Below this the LH is moved only as a last resort (low and muddy); moving the RH up is preferred. */
+const LH_COMFORT = 45;
+/** The RH is moved up for a clash only while it stays at or below this. */
+const RH_CEIL = 77;
 
-function leftHandRegister(events: NoteEvent[]): NoteEvent[] {
-  const lh = events.filter((e) => e.hand === 'L');
+const octaveShift = (events: NoteEvent[], hand: 'R' | 'L', semis: number): NoteEvent[] =>
+  semis ? events.map((e) => (e.hand === hand ? { ...e, midi: e.midi + semis, pitch: { ...e.pitch, octave: e.pitch.octave + semis / 12 } } : e)) : events;
+
+/** Notes of the two hands that sound at the same time with the LH at or above the RH: the same keys. */
+function handsClash(events: NoteEvent[]): boolean {
+  const R = events.filter((e) => e.hand === 'R');
+  const L = events.filter((e) => e.hand === 'L');
+  return R.some((r) => L.some((l) => l.midi >= r.midi && l.beat < r.beat + r.dur - 1e-6 && r.beat < l.beat + l.dur - 1e-6));
+}
+
+function handRegisters(events: NoteEvent[]): NoteEvent[] {
+  const lh = events.filter((e) => e.hand === 'L').map((e) => e.midi);
   if (!lh.length) return events;
   let shift = 0;
-  const hi = Math.max(...lh.map((e) => e.midi));
-  const lo = Math.min(...lh.map((e) => e.midi));
+  const hi = Math.max(...lh);
+  const lo = Math.min(...lh);
   while (hi - shift > LH_TOP && lo - shift - 12 >= LH_FLOOR) shift += 12;
-  if (!shift) return events;
-  const o = shift / 12;
-  return events.map((e) => (e.hand === 'L' ? { ...e, midi: e.midi - shift, pitch: { ...e.pitch, octave: e.pitch.octave - o } } : e));
+  let out = octaveShift(events, 'L', -shift);
+  // The hands must not need the same keys at the same time.
+  for (let k = 0; k < 3 && handsClash(out); k++) {
+    const l = out.filter((e) => e.hand === 'L').map((e) => e.midi);
+    const r = out.filter((e) => e.hand === 'R').map((e) => e.midi);
+    if (Math.min(...l) - 12 >= LH_COMFORT) out = octaveShift(out, 'L', -12);
+    else if (Math.max(...r) + 12 <= RH_CEIL) out = octaveShift(out, 'R', 12);
+    else if (Math.min(...l) - 12 >= LH_FLOOR) out = octaveShift(out, 'L', -12);
+    else break;
+  }
+  return out;
 }
 
 export function buildExercise(f: Family, p: unknown, bpm: number, seed: number): Exercise {
   const raw = f.build(p, bpm);
   // Pieces keep their written register; generated exercises keep the LH in its zone.
-  const built = raw.exact ? raw : { ...raw, events: leftHandRegister(raw.events) };
+  const built = raw.exact ? raw : { ...raw, events: handRegisters(raw.events) };
   const structural = f.structural(p);
   // Safety net: loops are 1, 2, 4, 8 or 16 bars (extra bars are rests).
   const bars = built.totalBeats / built.beatsPerBar;

@@ -311,19 +311,21 @@ export const coordination: Family<CoordP> = {
     // RH melody: rhythm cells, random walk, chord tones on strong onsets, ending on the tonic.
     const line = rhythmForm(rng, p.rhTier, bars - 1, bpb, !!p.basic);
     const tups = new Map<number, { id: number; n: number; span: number }>();
-    // Melody: chord tones on the beats, steps (passing notes) in between, within an octave.
+    // Melody: chord tones on the beats, steps (passing notes) in between, from the 3rd to the 10th of
+    // the scale, so it stays above the left-hand chords (which reach up to about D4).
+    const LOW = 2, HIGH = 9;
     let cur = weighted(rng, [{ item: 2, w: 1 }, { item: 4, w: 1 }, { item: 7, w: 1 }]);
     for (const n of line) {
       const bar = Math.floor(n.off / bpb);
       const chordRoot = prog[bar];
       const onBeat = Math.abs(n.off - Math.round(n.off)) < 1e-6;
-      const tones = [chordRoot, chordRoot + 2, chordRoot + 4, chordRoot + 7, chordRoot - 3, chordRoot - 5].filter((x) => x >= 0 && x <= 7);
+      const tones = [chordRoot, chordRoot + 2, chordRoot + 4, chordRoot + 7, chordRoot - 3, chordRoot - 5].filter((x) => x >= LOW && x <= HIGH);
       let next: number;
       if (onBeat) {
         const near = [...tones].sort((x, y) => Math.abs(x - cur) - Math.abs(y - cur));
         next = near.length > 1 && rng() < 0.3 ? near[1] : near[0];
       } else {
-        next = Math.min(7, Math.max(0, cur + (rng() < 0.5 ? 1 : -1)));
+        next = Math.min(HIGH, Math.max(LOW, cur + (rng() < 0.5 ? 1 : -1)));
       }
       cur = next;
       let tuplet;
