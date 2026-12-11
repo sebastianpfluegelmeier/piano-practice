@@ -612,8 +612,11 @@ function showLive(vs: (LiveVerdict | null)[]) {
     const el = elOf(v.index);
     if (!el) continue;
     const c = v.dyn && v.kind === 'ok' ? 'r-off' : cls[v.kind];
-    if ((liveRank.get(el) ?? -1) >= rank[c]) continue;
-    liveRank.set(el, rank[c]);
+    const n = cur.ex.slots ? cur.ex.baseSlots : cur.ex.baseEvents;
+    const rp = n ? Math.floor(v.index / n) : 0;
+    const prev = liveRank.get(el);
+    if (prev && prev.rep === rp && prev.rank >= rank[c]) continue;
+    liveRank.set(el, { rep: rp, rank: rank[c] });
     el.classList.remove('r-ok', 'r-off', 'r-missed');
     el.classList.add(c);
   }
@@ -708,6 +711,14 @@ async function startRun(countInBars = 1) {
   runLoop(ex, t0, countIn, 1);
 }
 
+/** The soft in-between ticks of one beat (a run's last beat normally has none: it ends there). */
+function scheduleSubTicks(ex: Exercise, t0: number, b: number) {
+  if (ex.bpm >= SUB_CLICK_BPM || b < 0) return;
+  const n = beatTicks(ex)(b);
+  const beatSec = 60 / ex.bpm;
+  for (let k = 1; k < n; k++) audio.click(t0 + (b + k / n) * beatSec, 'sub');
+}
+
 function scheduleClicks(ex: Exercise, t0: number, from: number, to: number) {
   // Below 60 BPM soft ticks between the beats (eighths or triplets) shorten the wait.
   audio.clicks(t0, 60 / ex.bpm, from, to, ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM ? beatTicks(ex) : undefined);
@@ -723,7 +734,10 @@ function truncated(ex: Exercise, beats: number): Exercise {
   };
 }
 
-function showAutoNext(text: string | null) {
+let autoNextTimer = 0;
+function showAutoNext(text: string | null, ms = 0, kind = '') {
+  clearTimeout(autoNextTimer);
+  if (text && ms) autoNextTimer = window.setTimeout(() => showAutoNext(null), ms);
   let el = document.getElementById('auto-next');
   if (!el) {
     el = document.createElement('div');
@@ -732,6 +746,7 @@ function showAutoNext(text: string | null) {
     $('#score-wrap').appendChild(el);
   }
   el.hidden = !text;
+  el.className = `auto-next${kind ? ` an-${kind}` : ''}`;
   if (text) el.textContent = text;
 }
 
@@ -796,9 +811,15 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
         // A new repetition starts with a clean score.
         const rep = ex.baseBeats ? Math.floor(Math.min(beat, ex.totalBeats - 1e-6) / ex.baseBeats) : 0;
         if (rep !== liveRep) {
+          // Clear the previous repetition's colours, but not notes of this one that were played
+          // a little early (before the cursor crossed the line).
           liveRep = rep;
-          clearMarks();
-          liveRank.clear();
+          for (const [el, m] of liveRank) {
+            if (m.rep < rep) {
+              el.classList.remove('r-ok', 'r-off', 'r-missed');
+              liveRank.delete(el);
+            }
+          }
         }
         showLive(live.sweep(t - t0Perf - settings.latencyMs));
       }
@@ -825,7 +846,6 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
       $('#ex-bpm').textContent = String(nx.ex.bpm);
       clearMarks();
       runLoop(nx.ex, nx.t0, 0, n + 1);
-      setTimeout(() => showAutoNext(null), 1200);
       return;
     }
     if (!next && t >= endAt()) return finishRun();
@@ -855,8 +875,14 @@ function planNext(ex: Exercise, t0: number, n: number): { ex: Exercise; t0: numb
   if (step.done) return null;
   const nextEx = repeated(sim);
   const t0n = t0 + (ex.totalBeats * 60) / ex.bpm;
-  // Fill the rest of this run (a trailing rest) and the whole next run with clicks.
-  scheduleClicks(ex, t0, Math.ceil(soundEnd(ex) - 1e-6), ex.totalBeats);
+  // Fill the rest of this run (the in-between ticks of its last beat, a trailing rest) and the
+  // whole next run with clicks.
+  const sEnd = Math.ceil(soundEnd(ex) - 1e-6);
+  scheduleSubTicks(ex, t0, sEnd - 1);
+  if (sEnd < ex.totalBeats) {
+    scheduleClicks(ex, t0, sEnd, ex.totalBeats);
+    scheduleSubTicks(ex, t0, ex.totalBeats - 1);
+  }
   scheduleClicks(nextEx, t0n, 0, Math.ceil(soundEnd(nextEx) - 1e-6));
   showAutoNext(`↻ Continuing · run ${n + 1} of ${CHAIN_MAX}${nextEx.bpm !== ex.bpm ? ` · ${nextEx.bpm} BPM` : ''}`);
   return { ex: nextEx, t0: t0n, t0Perf: audio.stablePerfAt(t0n) };
@@ -936,6 +962,12 @@ async function finishPending() {
   // Keep the exercise's tempo in step with what is being played now.
   if (item && !item.reviewing) item.bpm = cur.ex.bpm;
   feedback(`Run ${chainScores.length}: ${res.out.scores.overall}. ${res.step.message}`);
+  // The score of the run just played, big enough to see while playing on.
+  const short: Partial<Record<Step['outcome'], string>> = {
+    clean: `clean ${item?.streak ?? 1}/${CLEAN_NEEDED}`, faster: 'tempo up', stay: 'same tempo', hold: 'one more', slower: 'slower', lapsed: 'relearn',
+  };
+  const sc = res.out.scores.overall;
+  showAutoNext(`Run ${chainScores.length}: ${sc}${short[res.step.outcome] ? ` · ${short[res.step.outcome]}` : ''}`, 3000, sc >= 90 ? 'good' : 'ok');
 }
 
 function endChain(res: { out: ScoreOutput; before: number; after: number; step: Step }) {
@@ -1442,7 +1474,8 @@ let calib: { taps: number[]; clicks: number[] } | null = null;
 let live: LiveJudge | null = null;
 let liveRep = 0;
 let liveTimer = 0;
-const liveRank = new Map<Element, number>();
+/** Live colour per note element, with the repetition it belongs to (worst wins within one). */
+const liveRank = new Map<Element, { rep: number; rank: number }>();
 let micCal: { notes: number[]; vels: number[]; onNote: () => void } | null = null;
 const mapVel = (v: number) => (settings.loudness ? effectiveVelocity(settings.loudness, v) : v);
 let micBusy = false;
