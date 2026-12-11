@@ -228,6 +228,17 @@ const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; 
     mistakes: ['The drone louder than the melody.', 'The ostinato speeding up when the melody gets busy.'],
     practise: ['Play the left hand alone until it runs by itself, then add the melody.', 'Listen for the mode’s special note against the drone.'],
   },
+  meter: {
+    what: 'Bulgarian rhythms, as in the last pieces of Mikrokosmos: bars of 5, 7 or 9 eighth notes, grouped in twos and threes (7/8 = 2+2+3, for example). The groups are uneven on purpose.',
+    how: [
+      '<b>Count in eighths, grouped:</b> 7/8 (2+2+3) is “1-2, 1-2, 1-2-3”. The metronome clicks on the first eighth of every group, with an accent at the start of the bar.',
+      '<b>Short and long beats:</b> a group of two is a short beat, a group of three a long one. Feel the music walking with a limp; do not even it out into a regular meter.',
+      '<b>Accent</b> the first note of each group a little; that makes the grouping audible.',
+      'With a left-hand pulse, the left hand plays exactly on the group starts: it is your built-in metronome.',
+    ],
+    mistakes: ['Turning 3+2 into 2+2 or 3+3 (rushing or dragging the long group).', 'Counting quarter notes: count eighths.'],
+    practise: ['Clap and count the groups out loud before playing.', 'Slow tempos tick every eighth softly inside the groups.'],
+  },
   reading: {
     what: 'Sight-reading: a new tune every time, and each bar only appears while you play the one before it. You learn to read ahead and to keep going.',
     how: [

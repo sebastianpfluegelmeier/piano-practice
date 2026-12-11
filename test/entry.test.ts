@@ -73,7 +73,7 @@ describe('beginner track', () => {
     expect(it.basic).toBeUndefined();
     // Further unlocks follow the normal order.
     expect(nextUnlock(lib)?.family).toBe('mirror');
-    masterFake(lib, 'scale', false, 21);
+    masterFake(lib, 'scale', false, 23);
     expect(unlockedFamilies(lib, false).length).toBe(FAMILIES.length);
     expect(phaseOf(lib)).toBe('advanced');
   });

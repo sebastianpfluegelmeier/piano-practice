@@ -338,7 +338,7 @@ function showExercise() {
   $('#ex-bpm').textContent = String(ex.bpm);
   $('#ex-instr').textContent = ex.instructions;
   const tags = [
-    `${ex.beatsPerBar}/4 · ${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar} bar${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar === 1 ? '' : 's'}`,
+    `${ex.meter ? `${ex.meter.num}/8 (${ex.meter.groups.join('+')})` : `${ex.beatsPerBar}/4`} · ${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar} bar${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar === 1 ? '' : 's'}`,
     ex.dynamics === 'shape' ? `Dynamics: ${ex.dynamicsText ?? 'shaped'}` : 'Dynamics: even',
   ];
   if ((ex.reps ?? 1) > 1) tags.unshift(`${ex.reps}× in a row`);
@@ -701,6 +701,8 @@ function showLive(vs: (LiveVerdict | null)[]) {
 
 /** Tempos below this get soft ticks between the metronome clicks. */
 const SUB_CLICK_BPM = 60;
+/** Eighth-note meters: below this (quarter) tempo the eighths inside each group tick softly. */
+const METER_SUB_BPM = 72;
 
 
 /** Beat where the last note (or chord slot) stops sounding: a trailing rest is not waited out. */
@@ -758,13 +760,39 @@ async function startRun(countInBars = 1) {
 
 /** The soft in-between ticks of one beat (a run's last beat normally has none: it ends there). */
 function scheduleSubTicks(ex: Exercise, t0: number, b: number) {
-  if (ex.bpm >= SUB_CLICK_BPM || b < 0) return;
+  if (ex.meter || ex.bpm >= SUB_CLICK_BPM || b < 0) return;
   const n = beatTicks(ex)(b);
   const beatSec = 60 / ex.bpm;
   for (let k = 1; k < n; k++) audio.click(t0 + (b + k / n) * beatSec, 'sub');
 }
 
+/** Click times of an eighth-note meter: each group start (bar start accented), eighths between when slow. */
+function meterPulses(ex: Exercise, from: number, to: number): { beat: number; kind: 'accent' | 'beat' | 'sub' }[] {
+  const m = ex.meter!;
+  const bpb = ex.beatsPerBar;
+  const out: { beat: number; kind: 'accent' | 'beat' | 'sub' }[] = [];
+  const subs = ex.bpm < METER_SUB_BPM;
+  for (let bar = Math.floor(from / bpb) - 1; bar * bpb < to; bar++) {
+    let e = 0;
+    m.groups.forEach((g, gi) => {
+      for (let k = 0; k < g; k++) {
+        const beat = bar * bpb + (e + k) / 2;
+        if (beat < from - 1e-6 || beat >= to - 1e-6) continue;
+        if (k === 0) out.push({ beat, kind: gi === 0 ? 'accent' : 'beat' });
+        else if (subs) out.push({ beat, kind: 'sub' });
+      }
+      e += g;
+    });
+  }
+  return out;
+}
+
 function scheduleClicks(ex: Exercise, t0: number, from: number, to: number) {
+  if (ex.meter) {
+    const beatSec = 60 / ex.bpm;
+    for (const p of meterPulses(ex, from, to)) audio.click(t0 + p.beat * beatSec, p.kind);
+    return;
+  }
   // Below 60 BPM soft ticks between the beats (eighths or triplets) shorten the wait.
   audio.clicks(t0, 60 / ex.bpm, from, to, ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM ? beatTicks(ex) : undefined);
 }
@@ -833,7 +861,17 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
       ci.hidden = !(countIn > 0);
       // Sight-reading: keep the first bar readable during the count-in.
       ci.classList.toggle('ci-corner', isReading());
-      ciNum.textContent = String(Math.max(1, Math.floor(beat + countIn) + 1));
+      if (ex.meter) {
+        // Count the groups ("1 2 3" in 2+2+3), not quarter beats.
+        const inBar = beat + countIn - Math.floor((beat + countIn) / ex.beatsPerBar) * ex.beatsPerBar;
+        let e = 0;
+        let gi = 0;
+        ex.meter.groups.forEach((g, i) => {
+          if (inBar * 2 >= e - 1e-6) gi = i;
+          e += g;
+        });
+        ciNum.textContent = String(gi + 1);
+      } else ciNum.textContent = String(Math.max(1, Math.floor(beat + countIn) + 1));
       audio.sampleClock();
     } else {
       audio.sampleClock();

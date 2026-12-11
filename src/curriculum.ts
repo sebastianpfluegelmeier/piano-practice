@@ -3,13 +3,13 @@
 import type { Exercise, FamilyId, RunScores } from './types';
 import { FAMILIES, familyById, generate, retempo, buildExercise } from './engine';
 import { keyId, makeKey, keyAccidentals, type Key } from './theory';
-import { MODE_STAGE, type ModeName } from './families/studies';
+import { MODE_STAGE, METER_STAGE, type ModeName, type MeterId } from './families/studies';
 import { keyWeightFn, ratingOf, targetDifficulty, INITIAL_RATING, type SkillState } from './skill';
 import type { Rng } from './rng';
 
 export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm', 'reading'];
 export const UNLOCK_ORDER: FamilyId[] = [
-  'arpeggio', 'progression', 'coordination', 'mirror', 'modal', 'trill', 'canon', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
+  'arpeggio', 'progression', 'coordination', 'mirror', 'modal', 'trill', 'canon', 'meter', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
 ];
 /** Mastered items needed per newly unlocked family. */
 /** Masteries per unlock at the relaxed pace (see CHALLENGES for the others). */
@@ -244,7 +244,7 @@ export function fitStage(f: FamilyId, p: any, mastered: number): any {
     const allowed = [2, 3, 4, 6, 8].filter((c) => c <= maxChords(st));
     return { ...p, length: allowed.includes(p.length) ? p.length : allowed[allowed.length - 1 - (p.seed % 2 && allowed.length > 1 ? 1 : 0)] };
   }
-  if (f === 'canon' || f === 'mirror' || f === 'modal') {
+  if (f === 'canon' || f === 'mirror' || f === 'modal' || f === 'meter') {
     // Trim to the stage (most random draws would be rejected otherwise); the key stays gated.
     const modes = (Object.keys(MODE_STAGE) as ModeName[]).filter((m) => MODE_STAGE[m] <= st);
     const q: any = { ...p, mode: MODE_STAGE[p.mode as ModeName] <= st ? p.mode : modes[p.seed % modes.length], tier: Math.min(p.tier, st < 1 ? 0 : st < 3 ? 1 : 2), bars: st < 1 ? 4 : p.bars };
@@ -256,6 +256,11 @@ export function fitStage(f: FamilyId, p: any, mastered: number): any {
       }
     }
     if (f === 'mirror' && st < 2 && p.motion === 'alternate') q.motion = p.seed % 2 ? 'parallel' : 'contrary';
+    if (f === 'meter') {
+      const ms = (Object.keys(METER_STAGE) as MeterId[]).filter((m) => METER_STAGE[m] <= st);
+      if (METER_STAGE[p.meter as MeterId] > st) q.meter = ms[p.seed % ms.length];
+      if (st < 1 && p.lh === 'pulse') q.lh = 'drone';
+    }
     if (f === 'modal') q.lh = st < 1 ? (p.seed % 2 ? 'drone' : 'pulse') : st < 2 && p.lh === 'ostinato8' ? 'ostinato' : p.lh;
     return q;
   }
@@ -322,9 +327,11 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
     case 'canon':
     case 'mirror':
     case 'modal':
+    case 'meter':
       if (MODE_STAGE[p.mode as ModeName] > st || p.tier > (st < 1 ? 0 : st < 3 ? 1 : 2) || (p.bars === 8 && st < 1)) return false;
       if (f === 'canon' && ((p.delay < 4 && st < 1) || (p.delay === 1 && st < 3) || ((p.leader === 'L' || p.interval === 'fifth') && st < 2))) return false;
       if (f === 'mirror' && p.motion === 'alternate' && st < 2) return false;
+      if (f === 'meter' && (METER_STAGE[p.meter as MeterId] > st || (p.lh === 'pulse' && st < 1))) return false;
       if (f === 'modal' && ((p.lh === 'ostinato' && st < 1) || (p.lh === 'ostinato8' && st < 2))) return false;
       break;
     case 'reading':

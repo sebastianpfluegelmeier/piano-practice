@@ -7,7 +7,7 @@ export type FamilyId =
   | 'trill' | 'rotation' | 'independence' | 'slurs'
   | 'chords' | 'progression' | 'rhythm' | 'coordination'
   | 'reading'
-  | 'canon' | 'mirror' | 'modal';
+  | 'canon' | 'mirror' | 'modal' | 'meter';
 
 export type Articulation = 'legato' | 'staccato' | 'normal';
 
@@ -56,6 +56,8 @@ export interface Exercise {
   params: Record<string, string | number | boolean>;
   key: Key;
   beatsPerBar: number;
+  /** Eighth-note meters (5/8, 7/8, …): groups of 2 and 3 eighths; beatsPerBar = num / 2. */
+  meter?: { num: number; groups: number[] };
   bpm: number;
   totalBeats: number;
   events: NoteEvent[];

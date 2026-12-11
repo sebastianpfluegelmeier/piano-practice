@@ -33,6 +33,8 @@ const DURS: [number, string, number][] = [
 ];
 const EPS = 1e-4;
 let showFingers = true;
+/** In eighth-note meters notes are not split at quarter beats (the groups define the pulse). */
+let meterMode = false;
 
 function split(beats: number): [string, number][] {
   const out: [string, number][] = [];
@@ -49,6 +51,7 @@ function split(beats: number): [string, number][] {
 
 /** Split a duration so pieces don't hide a beat: e.g. 1.5 starting off-beat → 0.5 + 1. */
 function splitAt(start: number, beats: number): [string, number][] {
+  if (meterMode) return split(beats);
   const frac = start - Math.floor(start + EPS);
   if (frac > EPS && beats > 1 - frac + EPS && ![0.75, 1.5, 3].some((x) => Math.abs(x - beats) < EPS)) {
     return [...split(1 - frac), ...split(beats - (1 - frac))];
@@ -96,6 +99,8 @@ function buildVoice(
   const tuplets: Tuplet[] = [];
   const ties: [StaveNote, StaveNote][] = [];
   const owners: Built['owners'] = [];
+  let lastSounding: StaveNote | null = null;
+  let lastEnd = -1;
   const restKey = clef === 'treble' ? (voice === 1 ? 'e/4' : 'b/4') : voice === 1 ? 'f/2' : 'd/3';
   const stem = voice === 1 ? -1 : 1;
   const pad = (from: number, to: number) => {
@@ -155,7 +160,8 @@ function buildVoice(
     }
     const end = Math.min(g.beat + g.dur, m1, k + 1 < groups.length ? groups[k + 1].beat : m1);
     const pieces = splitAt(g.beat - m0, end - g.beat);
-    let prev: StaveNote | null = null;
+    // A tied continuation inside the bar (e.g. a note held through the groups of a 7/8 bar).
+    let prev: StaveNote | null = g.evs.every((e) => e.tied) && lastSounding && Math.abs(lastEnd - g.beat) < EPS ? lastSounding : null;
     pieces.forEach(([d, dots], pi) => {
       const sn = mk(g, d, dots);
       if (pi === 0) {
@@ -167,6 +173,8 @@ function buildVoice(
       notes.push(sn);
       beamable.push(sn);
     });
+    lastSounding = prev;
+    lastEnd = end;
     cur = end;
     k++;
   }
@@ -179,6 +187,7 @@ function buildVoice(
 const diatonic = (e: NoteEvent) => e.pitch.octave * 7 + e.pitch.letter;
 
 export function renderScore(container: HTMLElement, full: Exercise, width: number, opts: { fingers?: boolean } = {}): Rendered {
+  meterMode = !!full.meter;
   showFingers = opts.fingers ?? true;
   const reps = full.reps ?? 1;
   // Draw one pass; repeats are shown with repeat barlines and "×n".
@@ -274,7 +283,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         const clef = h === 'R' ? 'treble' : 'bass';
         if (mi === 0) {
           st.addClef(clef).addKeySignature(keySpec);
-          if (si === 0) st.addTimeSignature(`${bpb}/4`);
+          if (si === 0) st.addTimeSignature(ex.meter ? `${ex.meter.num}/8` : `${bpb}/4`);
         }
         if (m === bars - 1) st.setEndBarType(reps > 1 ? BarlineType.REPEAT_END : BarlineType.END);
         if (m === 0 && reps > 1) st.setBegBarType(BarlineType.REPEAT_BEGIN);
@@ -306,7 +315,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
             const n = ex.slots ? new GhostNote({ duration: 'w' }) : new StaveNote({ keys: [clef === 'treble' ? 'b/4' : 'd/3'], duration: 'wr', clef, alignCenter: true });
             b = { notes: [n], beamable: [], tuplets: [], ties: [], owners: [] };
           } else b = buildVoice(groups, m0, m1, clef, v, h, v === 1 ? 'ghost' : 'rest', has1);
-          const voice = new Voice({ numBeats: bpb, beatValue: 4 }).setMode(Voice.Mode.SOFT);
+          const voice = (ex.meter ? new Voice({ numBeats: ex.meter.num, beatValue: 8 }) : new Voice({ numBeats: bpb, beatValue: 4 })).setMode(Voice.Mode.SOFT);
           voice.addTickables(b.notes);
           voices.push(voice);
           builtList.push(b);
@@ -327,7 +336,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         ps.built.forEach((b, bi) => {
           // Pass every tickable (rests included) so beam groups line up with the beats.
           const beams = Beam.generateBeams(b.notes as StemmableNote[], {
-            groups: [new Fraction(1, 4)],
+            groups: ex.meter ? ex.meter.groups.map((g) => new Fraction(g, 8)) : [new Fraction(1, 4)],
             maintainStemDirections: ps.built.length > 1,
             stemDirection: ps.built.length > 1 ? (bi === 1 ? -1 : 1) : undefined,
           });

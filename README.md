@@ -33,6 +33,8 @@ Generated, original material using the techniques Bartók's Mikrokosmos is built
 - **Mirror**: parallel motion, contrary motion with the same fingers in both hands, or alternating phrases.
 - **Modal melody**: Aeolian and major first, then Dorian and Mixolydian, then Lydian and Phrygian, over a drone, a pulsing drone or an ostinato; the mode's colour note is always in the tune.
 
+- **Odd meters**: 5/8 (2+3, 3+2), 7/8 (2+2+3, 3+2+2), 9/8 (2+2+2+3) with modal tunes, alone or over a left-hand drone or a pulse on every group. The metronome clicks on each group start (accented at the bar), with soft eighths in between at slow tempos; the score shows x/8 with beams by group.
+
 All in five-finger positions with fingering. Exercise types that were already practised stay unlocked when new types join the unlock order.
 
 ## Sight-reading
