@@ -431,7 +431,7 @@ function applyReveal() {
 const fitMQ = matchMedia('(min-width: 46rem) and (min-height: 33rem)');
 /** Smallest scale before the score scrolls instead (1 = 10 px staff spaces). */
 const MIN_FIT = 0.7;
-const MAX_FIT = 1.3;
+const MAX_FIT = 1.05;
 
 /** Layout width and display scale so the whole score fits the box, as large as possible. */
 function fitScore(ex: Exercise, bw: number, bh: number): { layout: number; scale: number; tight: boolean } {

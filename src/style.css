@@ -427,9 +427,27 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
   .controls .quiet-button { min-height: 2.6rem; }
   #btn-start { min-height: 2.9rem; }
   .controls .feedback { flex: 1 1 auto; }
-  .keyboard { height: 2.6rem; border-radius: 0.55rem; }
+  .keyboard { height: 2.3rem; border-radius: 0.5rem; }
   .keyboard .key-label { display: none; }
   .black-key { border-radius: 0 0 0.2rem 0.2rem; }
+  /* Larger interface (readable from the piano bench); the score gives up the space. */
+  html { font-size: 112.5%; }
+  .pv-status { font-size: 0.92rem; }
+  .st-run .run-no { font-size: 1.05rem; }
+  .progress-track { width: 8.5rem; height: 0.45rem; }
+  .pips i { width: 0.8rem; height: 0.8rem; }
+  .pv-head h2 { font-size: 1.7rem; }
+  .ex-sub { font-size: 0.95rem; }
+  .tag { font-size: 0.82rem; }
+  .pv-strip .ex-instr { font-size: 0.98rem; }
+  .rs-num { font-size: 2.5rem !important; }
+  .rs-verdict .verdict { font-size: 0.9rem; }
+  .rs-level, .rs-mistakes { font-size: 0.88rem; }
+  .rs-sub { width: 7.4rem; font-size: 0.86rem; }
+  .rs-sub .bar { height: 0.42rem; }
+  .controls .quiet-button { font-size: 0.98rem; }
+  .controls .feedback { font-size: 0.98rem; }
+  #btn-start { font-size: 1.1rem; }
 }
 
 /* Single screen, narrower (tablet portrait): status and controls take two lines instead of squeezing. */
@@ -443,6 +461,8 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
   .rs-subs { gap: 0.7rem; }
   .rs-sub { width: 5.4rem; }
   .rs-mistakes { display: none; }
+  .pv-head { flex-wrap: wrap; row-gap: 0.3rem; }
+  .pv-head .ex-meta { order: 3; flex: 1 1 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
