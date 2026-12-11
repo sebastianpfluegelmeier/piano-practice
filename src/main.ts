@@ -430,16 +430,16 @@ function applyReveal() {
 /** Single-screen layout (tablet / desktop): the score is scaled to fit its box. */
 const fitMQ = matchMedia('(min-width: 46rem) and (min-height: 33rem)');
 /** Smallest scale before the score scrolls instead (1 = 10 px staff spaces). */
-const MIN_FIT = 0.7;
+const MIN_FIT = 0.66;
 const MAX_FIT = 1.05;
 
 /** Layout width and display scale so the whole score fits the box, as large as possible. */
 function fitScore(ex: Exercise, bw: number, bh: number): { layout: number; scale: number; tight: boolean } {
   const search = (tight: boolean) => {
-    let best = { layout: bw, scale: Math.min(1, bh / scoreHeight(ex, bw, tight)), tight };
+    let best = { layout: bw, scale: Math.min(1, bh / scoreHeight(ex, bw, tight, settings.fingers)), tight };
     for (const k of [1 / MAX_FIT, 0.88, 1.15, 1.25, 1.36, 1.5, 1.65, 1.8, 2]) {
       const layout = Math.max(320, Math.round(bw * k));
-      const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, tight));
+      const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, tight, settings.fingers));
       if (scale > best.scale + 0.02) best = { layout, scale, tight };
     }
     return best;
@@ -448,7 +448,7 @@ function fitScore(ex: Exercise, bw: number, bh: number): { layout: number; scale
   const fill = (b: { layout: number; scale: number; tight: boolean }) => {
     if (b.layout * b.scale >= bw - 2) return b;
     const layout = Math.round(bw / b.scale);
-    const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, b.tight));
+    const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, b.tight, settings.fingers));
     return scale >= b.scale - 0.005 ? { layout, scale, tight: b.tight } : b;
   };
   const best = fill(search(false));

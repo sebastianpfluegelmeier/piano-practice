@@ -20,7 +20,7 @@ export interface PieceData {
   key: [number, number, string];
   ts: [number, number];
   bars: number;
-  /** [hand, voice, letter, acc, octave, beat, dur (1/480 quarter), tied, finger, clef(0 treble, 1 bass), triplet code] */
+  /** [hand, voice, letter, acc, octave, beat, dur (1/480 quarter), tied, finger (1-5 editor's, 11-15 suggested), clef(0 treble, 1 bass), triplet code] */
   n: number[][];
 }
 
@@ -88,7 +88,8 @@ export function sectionEvents(
       beat: beat - b0,
       dur: Math.min(dur, b1 - beat),
       tied: tied === 1 && beat > b0 + 1e-6 ? true : undefined,
-      finger: finger || undefined,
+      finger: finger > 10 ? finger - 10 : finger || undefined,
+      fingerSuggested: finger > 10 ? true : undefined,
       tuplet: tup ? tupletOf(tuplets, h, v, tup, beat) : undefined,
     });
   }

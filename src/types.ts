@@ -28,6 +28,8 @@ export interface NoteEvent {
   /** Continuation of the previous note across a barline (tied): not struck again, not scored. */
   tied?: boolean;
   finger?: number;
+  /** The finger is a suggestion (worked out by the app), not printed in the source. */
+  fingerSuggested?: boolean;
   /** Tuplet group: notes sharing `id` are rendered as one tuplet of `n` notes over `span` beats. */
   tuplet?: { id: number; n: number; span: number };
 }

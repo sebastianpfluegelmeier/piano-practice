@@ -212,6 +212,9 @@ h1 { margin: 0; font-size: clamp(1.35rem, 4vw, 1.75rem); font-weight: 720; lette
 .score-svg { display: block; width: 100%; height: auto; }
 .score-svg .chord-label { stroke: none; font: 700 15px Inter, ui-sans-serif, system-ui, sans-serif; fill: #181b1a; }
 .score-svg .repeat-label { stroke: none; font: 700 13px Inter, ui-sans-serif, system-ui, sans-serif; fill: #245fe5; }
+/* Finger numbers: below the result colours in specificity, so they turn green / orange / red with their note. */
+.finger { stroke: none; font: 11pt Academico, Georgia, serif; text-anchor: middle; fill: #181b1a; }
+.finger.suggested { fill: #7a8580; }
 .score-svg .tuplet-num { stroke: none; font: italic 700 13px Georgia, 'Times New Roman', serif; fill: #181b1a; }
 .score-svg .roman-label { stroke: none; font: 600 12px Inter, ui-sans-serif, system-ui, sans-serif; fill: #68706c; }
 .score-svg .is-current path, .score-svg .is-current text, .score-svg text.chord-label.is-current { fill: #245fe5; stroke: #245fe5; }

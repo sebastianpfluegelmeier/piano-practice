@@ -201,7 +201,7 @@ const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; 
     what: 'A real piece from the teaching repertoire, learned one section (about 8 bars) at a time; when every section is mastered, the whole piece follows.',
     how: [
       '<b>Hands separately first.</b> Use Try it: the app waits for each note, so you can work out the notes and the fingering at your own pace.',
-      '<b>Fingering:</b> the numbers are the editor’s. Keep them consistent: the same passage with the same fingers every time is what makes it reliable.',
+      '<b>Fingering:</b> black numbers are the editor’s; grey ones are suggested by the app (worked out from comfortable hand spans, avoiding the thumb on black keys and needless crossings). If your hand prefers another finger somewhere, change it, but keep it consistent: the same passage with the same fingers every time is what makes it reliable.',
       '<b>Slow and clean</b> beats fast and patchy: the practice tempo starts below the marked tempo and rises with clean runs.',
       '<b>Phrases:</b> listen for where the melody breathes (usually every 2 or 4 bars) and shape it with a slight swell and release.',
     ],

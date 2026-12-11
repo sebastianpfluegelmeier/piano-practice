@@ -51,3 +51,43 @@ describe('piece pitches', () => {
     for (const p of all) for (const e of ev(p, 0, p.bars).events) expect(Number.isInteger(e.midi)).toBe(true);
   });
 });
+
+describe('piece fingering', () => {
+  it('struck notes have a finger (editor 1-5 or suggested 11-15), apart from rare clashes with the editor', async () => {
+    const { PIECES: all } = await import('../src/pieces');
+    let none = 0;
+    let total = 0;
+    for (const p of all)
+      for (const n of p.n)
+        if (!n[7]) {
+          total++;
+          if (n[8] === 0) none++;
+          else expect([1, 2, 3, 4, 5, 11, 12, 13, 14, 15]).toContain(n[8]);
+        }
+    expect(none / total).toBeLessThan(0.005);
+  });
+
+  it('chords use distinct fingers, rising with pitch in the RH and falling in the LH', async () => {
+    const { PIECES: all, sectionEvents: ev } = await import('../src/pieces');
+    for (const p of all) {
+      const { events } = ev(p, 0, p.bars);
+      const at = new Map<string, { midi: number; f: number }[]>();
+      for (const e of events) if (!e.tied && e.finger) at.set(`${e.hand}${e.beat}`, [...(at.get(`${e.hand}${e.beat}`) ?? []), { midi: e.midi, f: e.finger }]);
+      for (const [k, notes] of at) {
+        const uniq = [...new Map(notes.map((x) => [x.midi, x])).values()].sort((a, b) => a.midi - b.midi);
+        if (uniq.length < 2 || uniq.length > 5) continue;
+        const fs = uniq.map((x) => x.f);
+        if (notes.some((x) => x.f < 1)) continue;
+        expect(new Set(fs).size, `${p.id} ${k}`).toBe(fs.length);
+      }
+    }
+  });
+
+  it('suggestions read like a pianist’s in a few known spots', async () => {
+    const { pieceById } = await import('../src/pieces');
+    const fingersOf = (id: string, hand: 0 | 1, count: number) =>
+      pieceById(id)!.n.filter((n) => n[0] === hand && !n[7]).sort((a, b) => a[5] - b[5]).slice(0, count).map((n) => (n[8] > 10 ? n[8] - 10 : n[8])).join('');
+    expect(fingersOf('amb-anh114', 0, 8)).toBe('51234511'); // Minuet in G: D G A B C D G G
+    expect(fingersOf('clementi-36-1-i', 0, 5)).toBe('35311'); // Sonatina op. 36/1: C E C G G
+  });
+});

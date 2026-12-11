@@ -39,7 +39,9 @@ export const piece: Family<PieceP> = {
       subtitle: `${pieceLabel(pc)} · ${whole ? `whole piece (${pc.bars} bars)` : `section ${si + 1} of ${secs.length}: bars ${p.from + 1}–${p.to}`}`,
       instructions: whole
         ? 'All sections together. Keep the tempo steady through the joins between sections.'
-        : 'Learn it hands separately first (Try it), then together. The marked fingering is the editor’s; it is a good default.',
+        : `Learn it hands separately first (Try it), then together. ${
+            pc.n.some((x) => x[8] >= 1 && x[8] <= 5) ? 'Black finger numbers are the editor’s, grey ones are suggested by the app.' : 'The finger numbers are suggested by the app (the source has none).'
+          }`,
       params: { id: p.id, from: p.from, to: p.to, seed: p.seed },
       key: keyOfPiece(pc),
       beatsPerBar: bpb,

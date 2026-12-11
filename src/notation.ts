@@ -1,7 +1,7 @@
 // Grand-staff rendering with VexFlow, with a map from exercise events to SVG elements.
 import {
   Renderer, Stave, StaveNote, Voice, Formatter, Accidental, Beam, Tuplet, StaveConnector, StaveTie,
-  Articulation, Annotation, GhostNote, Fraction, BarlineType, Dot, type StemmableNote, type Tickable,
+  Articulation, GhostNote, Fraction, BarlineType, Dot, type StemmableNote, type Tickable,
 } from 'vexflow/bravura';
 import type { Exercise, Hand, NoteEvent } from './types';
 import { vfKey, vfKeySpec, keyAccidentals } from './theory';
@@ -89,6 +89,8 @@ interface Built {
   tiedIn?: StaveNote;
   /** Last sounding note of the bar (for ties into the next bar). */
   lastNote?: StaveNote;
+  /** Notes with finger numbers, drawn after the beams (when the stems are final). */
+  fingers: { sn: StaveNote; evs: NoteEvent[]; top: boolean; art: boolean }[];
 }
 
 function buildVoice(
@@ -99,6 +101,7 @@ function buildVoice(
   const tuplets: Tuplet[] = [];
   const ties: [StaveNote, StaveNote][] = [];
   const owners: Built['owners'] = [];
+  const fingers: Built['fingers'] = [];
   let lastSounding: StaveNote | null = null;
   let lastEnd = -1;
   const restKey = clef === 'treble' ? (voice === 1 ? 'e/4' : 'b/4') : voice === 1 ? 'f/2' : 'd/3';
@@ -129,14 +132,11 @@ function buildVoice(
     const e0 = g.evs[0];
     if (e0.art === 'staccato') sn.addModifier(new Articulation('a.').setPosition(voice === 1 ? 4 : 3), 0);
     if (e0.accent) sn.addModifier(new Articulation('a>').setPosition(voice === 1 ? 4 : 3), 0);
-    if (showFingers && e0.finger && g.evs.length === 1) {
-      const a = new Annotation(String(e0.finger));
-      a.setFont('Academico', 11);
+    if (showFingers && g.evs.some((e) => e.finger)) {
       const top = hand === 'R' && voice === 0;
-      a.setVerticalJustification(top ? 'top' : 'bottom');
-      // Stemless (whole) notes: put the number where a stem tip would be, clear of the staff lines.
-      if (!sn.hasStem()) a.setYShift(top ? -26 : 26);
-      sn.addModifier(a, 0);
+      // Accents / staccato dots sit above in voice 0 and below in voice 1: make room when on the finger's side.
+      const art = !!(e0.accent || e0.art === 'staccato') && top === (voice === 0);
+      fingers.push({ sn, evs: g.evs, top, art });
     }
   };
   let cur = m0;
@@ -189,7 +189,7 @@ function buildVoice(
   pad(cur, m1);
   const sounding = notes.filter((n): n is StaveNote => n instanceof StaveNote && !n.isRest());
   const firstGroupTied = groups.length > 0 && groups[0].evs.every((e) => e.tied) && Math.abs(groups[0].beat - m0) < EPS;
-  return { notes, beamable, tuplets, ties, owners, tiedIn: firstGroupTied ? sounding[0] : undefined, lastNote: sounding[sounding.length - 1] };
+  return { notes, beamable, tuplets, ties, owners, fingers, tiedIn: firstGroupTied ? sounding[0] : undefined, lastNote: sounding[sounding.length - 1] };
 }
 
 const diatonic = (e: NoteEvent) => e.pitch.octave * 7 + e.pitch.letter;
@@ -289,15 +289,23 @@ function plan(full: Exercise, width: number, tight = false) {
   const lo = (list: typeof R) => Math.min(...list.map(onStaff));
   const staffH = 40;
   const labelPad = ex.labels ? 16 : 0;
-  const fingerPad = ex.events.some((e) => e.finger && e.hand === (R.length ? 'R' : 'L')) ? 12 : 0;
+  // Room for finger numbers: a line per number in the tallest chord stack (top hand above, bottom hand below).
+  // Room for finger numbers, per system: a line per number in the tallest chord stack there (the top
+  // hand's numbers above, the bottom hand's below; one line below fits in the normal padding).
+  const stack = (list: typeof R, voice: 0 | 1) => {
+    if (!showFingers) return 0;
+    const at = new Map<number, Set<number>>();
+    for (const { e } of list) if (e.finger && !e.tied && (e.voice ?? 0) === voice) at.set(Math.round(e.beat * 1e3), (at.get(Math.round(e.beat * 1e3)) ?? new Set()).add(e.midi));
+    return Math.max(0, ...[...at.values()].map((x) => x.size));
+  };
   const romanPad = ex.labels?.some((l) => l.roman) ? 14 : 0;
   /** Vertical layout of one system from the notes in it: ledger room above, between and below the staves. */
   const geometry = (rs: typeof R, ls: typeof L) => {
     const top = hands[0] === 'R' ? rs : ls;
     const bottom = hands[hands.length - 1] === 'R' ? rs : ls;
-    const topPad = 40 + (top.length ? led(hi(top) - 38) : 0) + labelPad + fingerPad;
+    const topPad = 40 + (top.length ? led(hi(top) - 38) : 0) + labelPad + 12 * stack(top, 0);
     const midGap = 76 + (rs.length ? led(30 - lo(rs)) : 0) + (ls.length ? led(hi(ls) - 38) : 0);
-    const botPad = 40 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad;
+    const botPad = 40 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad + 12 * Math.max(0, stack(bottom, hands.length === 2 ? 0 : 1) - 1);
     return { topPad, midGap, height: topPad + staffH + (hands.length === 2 ? midGap + staffH : 0) + botPad };
   };
 
@@ -325,8 +333,14 @@ function plan(full: Exercise, width: number, tight = false) {
 }
 
 /** Height of the score drawn at `width` (same units as the width). */
-export function scoreHeight(full: Exercise, width: number, tight = false): number {
-  return plan(full, width, tight).totalH;
+export function scoreHeight(full: Exercise, width: number, tight = false, fingers = true): number {
+  const keep = showFingers;
+  showFingers = fingers;
+  try {
+    return plan(full, width, tight).totalH;
+  } finally {
+    showFingers = keep;
+  }
 }
 
 export function renderScore(container: HTMLElement, full: Exercise, width: number, opts: { fingers?: boolean; tight?: boolean } = {}): Rendered {
@@ -352,6 +366,45 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   const laneGroups = (list: typeof R, voice: 0 | 1, m0: number, m1: number) =>
     groupsOf(list.filter((x) => x.e.voice === voice && x.e.beat >= m0 - EPS && x.e.beat < m1 - EPS));
   const tupletNums: { x: number; y: number; text: string }[] = [];
+  // Finger numbers: outside the staff, clear of noteheads and stems (RH top lane above, others below),
+  // a stack for chords (highest note on top). A repeat of the same notes with the same fingers in a
+  // lane is not printed again on the same line, as in printed editions.
+  const lastFingers = new Map<string, { sig: string; sys: number }>();
+  const drawFingers = (b: Built, st: Stave, lane: string, sys: number) => {
+    for (const { sn, evs, top, art } of b.fingers) {
+      const byMidi = new Map<number, NoteEvent>();
+      for (const e of evs) if (e.finger && !byMidi.has(e.midi)) byMidi.set(e.midi, e);
+      const list = [...byMidi.values()].sort((a, c) => (top ? a.midi - c.midi : c.midi - a.midi));
+      const sig = list.map((e) => `${e.midi}:${e.finger}`).join(',');
+      const last = lastFingers.get(lane);
+      lastFingers.set(lane, { sig, sys });
+      if (last && last.sig === sig && last.sys === sys) continue;
+      const group = sn.getSVGElement();
+      if (!group || !list.length) continue;
+      const heads = sn.getYs();
+      const stem = sn.hasStem() ? sn.getStemExtents() : null;
+      const up = sn.hasStem() && sn.getStemDirection() === 1;
+      const x = (sn.getNoteHeadBeginX() + sn.getNoteHeadEndX()) / 2;
+      let base: number;
+      if (top) {
+        base = Math.min(st.getYForLine(0) - 7, Math.min(...heads) - 9);
+        if (stem && up) base = Math.min(base, Math.min(stem.topY, stem.baseY) - 5);
+        if (art) base = Math.min(base, Math.min(...heads) - 24, st.getYForLine(0) - 18, stem && up ? Math.min(stem.topY, stem.baseY) - 19 : Infinity);
+      } else {
+        base = Math.max(st.getYForLine(4) + 17, Math.max(...heads) + 18);
+        if (stem && !up) base = Math.max(base, Math.max(stem.topY, stem.baseY) + 14);
+        if (art) base = Math.max(base, Math.max(...heads) + 32, st.getYForLine(4) + 28, stem && !up ? Math.max(stem.topY, stem.baseY) + 28 : -Infinity);
+      }
+      list.forEach((e, k) => {
+        const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        t.setAttribute('x', String(x));
+        t.setAttribute('y', String(top ? base - k * 12 : base + k * 12));
+        t.setAttribute('class', `finger${e.fingerSuggested ? ' suggested' : ''}`);
+        t.textContent = String(e.finger);
+        group.appendChild(t);
+      });
+    }
+  };
   const laneEnds = new Map<string, { note: StaveNote; sys: number }>();
   let repeatMark: { x: number; y: number } | null = null;
   const labelPos: { beat: number; x: number; y: number; text: string; roman?: string; ry: number; idx: number }[] = [];
@@ -408,7 +461,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
           let b: Built;
           if (!groups.length && v === 0) {
             const n = ex.slots ? new GhostNote({ duration: 'w' }) : new StaveNote({ keys: [clef === 'treble' ? 'b/4' : 'd/3'], duration: 'wr', clef, alignCenter: true });
-            b = { notes: [n], beamable: [], tuplets: [], ties: [], owners: [] };
+            b = { notes: [n], beamable: [], tuplets: [], ties: [], owners: [], fingers: [] };
           } else b = buildVoice(groups, m0, m1, clef, v, h, v === 1 ? 'ghost' : 'rest', has1);
           const voice = (ex.meter ? new Voice({ numBeats: ex.meter.num, beatValue: 8 }) : new Voice({ numBeats: bpb, beatValue: 4 })).setMode(Voice.Mode.SOFT);
           voice.addTickables(b.notes);
@@ -474,6 +527,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
               new StaveTie({ lastNote: b.tiedIn, firstIndexes: lIdx, lastIndexes: lIdx }).setContext(ctx).draw();
             }
           }
+          drawFingers(b, ps.st, laneKey, si);
           if (b.lastNote) laneEnds.set(laneKey, { note: b.lastNote, sys: si });
           else laneEnds.delete(laneKey);
           for (const o of b.owners) {
