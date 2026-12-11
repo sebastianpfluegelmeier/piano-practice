@@ -7,7 +7,7 @@ import { TECHNIQUE } from './families/technique';
 import { HARMONY } from './families/harmony';
 import { RHYTHM_FAMILIES } from './families/rhythm';
 import { makeRng } from './rng';
-import { addFingering } from './fingermodel';
+import { addFingering, sparseFingering } from './fingermodel';
 
 export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES, reading, ...STUDIES, piece];
 
@@ -71,8 +71,14 @@ export function buildExercise(f: Family, p: unknown, bpm: number, seed: number, 
   const raw = f.build(p, bpm);
   // Pieces keep their written register; generated exercises keep the LH in its zone.
   // Generated exercises: keep the LH in its zone, and give every note a finger (the family's own
-  // fingering stays; sight-reading stays unfingered on purpose).
-  const built = raw.exact ? raw : { ...raw, events: f.id === 'reading' || opts.fingers === false ? handRegisters(raw.events) : addFingering(handRegisters(raw.events)) };
+  // fingering stays; sight-reading shows only the first finger and position changes).
+  const built = raw.exact ? raw : { ...raw, events:
+          opts.fingers === false
+            ? handRegisters(raw.events)
+            : f.id === 'reading'
+              ? sparseFingering(addFingering(handRegisters(raw.events)))
+              : addFingering(handRegisters(raw.events)),
+      };
   const structural = f.structural(p);
   // Safety net: loops are 1, 2, 4, 8 or 16 bars (extra bars are rests).
   const bars = built.totalBeats / built.beatsPerBar;

@@ -220,3 +220,34 @@ export function addFingering(events: NoteEvent[]): NoteEvent[] {
   }
   return out;
 }
+
+/**
+ * Only the fingers a reader needs: the first note of each hand and every change of hand position
+ * (where the thumb would be, worked out from the finger on the note: a 3 on E means thumb on C in
+ * the RH). Everything in between follows from the position.
+ */
+export function sparseFingering(events: NoteEvent[]): NoteEvent[] {
+  const out = events.map((e) => ({ ...e }));
+  for (const hand of ['R', 'L'] as Hand[]) {
+    const struck = out.filter((e) => e.hand === hand && !e.tied && e.finger).sort((a, b) => a.beat - b.beat || a.midi - b.midi);
+    let anchor: number | null = null;
+    let lastBeat = -1;
+    let keepBeat = -1;
+    for (const e of struck) {
+      const step = e.pitch.octave * 7 + e.pitch.letter;
+      const thumb = hand === 'R' ? step - (e.finger! - 1) : step + (e.finger! - 1);
+      const sameChord = Math.abs(e.beat - lastBeat) < 1e-6;
+      if (sameChord) {
+        // A chord keeps all its numbers when it marks a position change.
+        if (Math.abs(e.beat - keepBeat) >= 1e-6) e.finger = undefined;
+        continue;
+      }
+      lastBeat = e.beat;
+      if (anchor === null || thumb !== anchor) {
+        anchor = thumb;
+        keepBeat = e.beat;
+      } else e.finger = undefined;
+    }
+  }
+  return out;
+}

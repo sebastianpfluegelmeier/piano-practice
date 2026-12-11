@@ -6,7 +6,7 @@ import { rhythmLine } from './rhythm';
 /**
  * Sight-reading: a new tune every run, revealed one bar ahead while playing (see main.ts).
  * Notes stay within the staff (plus one ledger line at the most), in the key signature only,
- * no finger numbers. Harder stages widen the range, allow skips and leaps, eighth notes,
+ * finger numbers only at the start and at position changes. Harder stages widen the range, allow skips and leaps, eighth notes,
  * other keys and finally both hands.
  */
 export interface ReadP {

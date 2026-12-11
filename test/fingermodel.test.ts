@@ -32,3 +32,26 @@ describe('fingering model (same results as the Python tool)', () => {
     }
   });
 });
+
+describe('sparse fingering (sight-reading)', () => {
+  it('numbers only on the first note and at position changes', async () => {
+    const { sparseFingering } = await import('../src/fingermodel');
+    const ev = (letter: number, octave: number, beat: number, finger: number) => ({ hand: 'R' as const, voice: 0 as const, pitch: { letter, acc: 0, octave }, midi: 0, beat, dur: 1, finger });
+    // C D E (1 2 3) in one position, then F with 1 (thumb under: new position), then G with 2.
+    const out = sparseFingering([ev(0, 4, 0, 1), ev(1, 4, 1, 2), ev(2, 4, 2, 3), ev(3, 4, 3, 1), ev(4, 4, 4, 2)] as never);
+    expect(out.map((e) => e.finger ?? 0)).toEqual([1, 0, 0, 1, 0]);
+  });
+  it('sight-reading exercises keep a few numbers, not all', () => {
+    const f = FAMILIES.find((x) => x.id === 'reading')!;
+    let shown = 0, total = 0;
+    for (let s = 0; s < 20; s++) {
+      const ex = buildExercise(f, f.sample({ rng: makeRng(s + 1), keyWeight: () => 1 }), 60, s);
+      const struck = ex.events.filter((e) => !e.tied);
+      total += struck.length;
+      shown += struck.filter((e) => e.finger).length;
+      expect(struck[0].finger).toBeDefined();
+    }
+    expect(shown / total).toBeLessThan(0.5);
+    expect(shown).toBeGreaterThan(20);
+  });
+});

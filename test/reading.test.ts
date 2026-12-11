@@ -18,7 +18,7 @@ describe('sight-reading', () => {
         const [lo, hi] = READ_RANGES[e.hand][p.range];
         expect(di(e.pitch)).toBeGreaterThanOrEqual(lo);
         expect(di(e.pitch)).toBeLessThanOrEqual(hi);
-        expect(e.finger).toBeUndefined();
+        if (e.finger !== undefined) expect([1, 2, 3, 4, 5]).toContain(e.finger); // only at the start and position changes
       }
       for (const h of ['R', 'L'] as const) {
         const hs = ex.events.filter((e) => e.hand === h);
