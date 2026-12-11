@@ -37,6 +37,12 @@ Generated, original material using the techniques Bartók's Mikrokosmos is built
 
 All in five-finger positions with fingering. Exercise types that were already practised stay unlocked when new types join the unlock order.
 
+## Pieces
+
+Real teaching pieces (public domain, engraved by the [Mutopia Project](https://www.mutopiaproject.org)), learned section by section (8 bars, 4 in short pieces), then as a whole piece. A new piece is chosen near the player's level; practice starts below the marked tempo and works up to it. Credits (source, typesetter, licence) are shown in each piece's guide. Clef changes and pickups are kept.
+
+Data: `src/data/pieces.json`, made with `tools/pieces/` (LilyPond prints every engraved note through `listener.ly`, `convert.py` turns that into the app's format; `catalogue.json` sets grade and tempo per piece).
+
 ## Sight-reading
 
 A new tune every run, never repeated. Before Start only the clefs and key signature are visible; during the count-in the first bar appears, and each next bar appears while the one before is being played. Stages: right hand only, C major, steps, whole/half/quarter notes inside the staff at ~50 BPM → left hand → the whole staff, skips, one more sharp or flat per stage, eighths → ledger lines, leaps, 8 bars → both hands. Reading speed is capped per stage. Listen and Try it show everything, but Start always deals a fresh tune.

@@ -1,5 +1,6 @@
 import { reading } from './families/reading';
 import { STUDIES } from './families/studies';
+import { piece } from './families/piece';
 import type { Exercise, FamilyId } from './types';
 import type { Ctx, Family } from './families/common';
 import { TECHNIQUE } from './families/technique';
@@ -7,7 +8,7 @@ import { HARMONY } from './families/harmony';
 import { RHYTHM_FAMILIES } from './families/rhythm';
 import { makeRng } from './rng';
 
-export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES, reading, ...STUDIES];
+export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES, reading, ...STUDIES, piece];
 
 export function familyById(id: FamilyId): Family {
   const f = FAMILIES.find((x) => x.id === id);
@@ -33,6 +34,7 @@ export function buildExercise(f: Family, p: unknown, bpm: number, seed: number):
   const bars = built.totalBeats / built.beatsPerBar;
   let pow = 1;
   while (pow < bars - 1e-9) pow *= 2;
+  if (built.exact) pow = Math.ceil(bars - 1e-9);
   return {
     ...built,
     totalBeats: pow * built.beatsPerBar,

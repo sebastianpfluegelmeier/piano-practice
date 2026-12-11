@@ -7,7 +7,8 @@ export type FamilyId =
   | 'trill' | 'rotation' | 'independence' | 'slurs'
   | 'chords' | 'progression' | 'rhythm' | 'coordination'
   | 'reading'
-  | 'canon' | 'mirror' | 'modal' | 'meter';
+  | 'canon' | 'mirror' | 'modal' | 'meter'
+  | 'piece';
 
 export type Articulation = 'legato' | 'staccato' | 'normal';
 
@@ -58,6 +59,12 @@ export interface Exercise {
   beatsPerBar: number;
   /** Eighth-note meters (5/8, 7/8, …): groups of 2 and 3 eighths; beatsPerBar = num / 2. */
   meter?: { num: number; groups: number[] };
+  /** Clef per hand when it differs from the usual (right hand treble, left hand bass). */
+  clefs?: Partial<Record<Hand, 'treble' | 'bass'>>;
+  /** Clef per bar and hand (real pieces with clef changes); overrides `clefs`. */
+  barClefs?: Partial<Record<Hand, ('treble' | 'bass')[]>>;
+  /** Keep the length as it is (real pieces): no padding to 1, 2, 4 or 8 bars. */
+  exact?: boolean;
   bpm: number;
   totalBeats: number;
   events: NoteEvent[];

@@ -1,13 +1,14 @@
 // What to practise next: items that are repeated until mastered, blocks of three,
 // spaced review of mastered items, gradual unlocking and staged variants.
 import type { Exercise, FamilyId, RunScores } from './types';
-import { FAMILIES, familyById, generate, retempo, buildExercise } from './engine';
+import { FAMILIES, familyById, generate, retempo, buildExercise, bpmFor } from './engine';
 import { keyId, makeKey, keyAccidentals, type Key } from './theory';
+import { PIECES, pieceById, sectionsOf, type PieceData } from './pieces';
 import { MODE_STAGE, METER_STAGE, type ModeName, type MeterId } from './families/studies';
 import { keyWeightFn, ratingOf, targetDifficulty, INITIAL_RATING, type SkillState } from './skill';
 import type { Rng } from './rng';
 
-export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm', 'reading'];
+export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm', 'reading', 'piece'];
 export const UNLOCK_ORDER: FamilyId[] = [
   'arpeggio', 'progression', 'coordination', 'mirror', 'modal', 'trill', 'canon', 'meter', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
 ];
@@ -409,7 +410,64 @@ export function signature(ex: Exercise): string {
 /** How many recent exercises of a type a new one must differ from. */
 export const AVOID_RECENT = 8;
 
+/**
+ * Pieces are learned in order: the next section of the piece in progress, then the whole piece;
+ * a new piece is chosen near the player's level. Practice tempo is lowered for pieces above it.
+ */
+function newPieceItem(lib: Library, skill: SkillState, rng: Rng, seed: number): Item {
+  const fam = familyById('piece');
+  const mine = lib.items.filter((i) => i.family === 'piece');
+  const same = (i: Item, id: string, a: number, b: number) => i.params.id === id && i.params.from === a && i.params.to === b;
+  const done = (id: string, a: number, b: number) => mine.some((i) => same(i, id, a, b) && i.masteredAt !== undefined);
+  const pending = (id: string, a: number, b: number) => mine.some((i) => same(i, id, a, b) && i.status === 'learning');
+  const complete = (pc: PieceData) => done(pc.id, 0, pc.bars) || (sectionsOf(pc).length === 1 && done(pc.id, ...sectionsOf(pc)[0]));
+  const nextOf = (pc: PieceData): [number, number] | null => {
+    const secs = sectionsOf(pc);
+    const free = secs.find(([a, b]) => !done(pc.id, a, b) && !pending(pc.id, a, b));
+    if (free) return free;
+    if (secs.length > 1 && secs.every(([a, b]) => done(pc.id, a, b)) && !pending(pc.id, 0, pc.bars)) return [0, pc.bars];
+    return null;
+  };
+  const target = targetDifficulty(skill, 'piece', rng, pace(lib).stretch);
+  // The piece in progress (most recent first), else a new one near the target.
+  const recent = [...mine].sort((a, b) => b.createdAt - a.createdAt).map((i) => pieceById(String(i.params.id)));
+  let pc = recent.find((x): x is PieceData => !!x && !complete(x) && !!nextOf(x));
+  if (!pc) {
+    const open = PIECES.filter((x) => !complete(x) && nextOf(x));
+    const fits = open.filter((x) => x.grade <= target + 0.6).sort((a, b) => Math.abs(a.grade - target) - Math.abs(b.grade - target));
+    pc = fits.length ? fits[Math.floor(rng() * Math.min(3, fits.length))] : [...(open.length ? open : PIECES)].sort((a, b) => a.grade - b.grade)[0];
+  }
+  const [from, to] = nextOf(pc) ?? sectionsOf(pc)[0];
+  const params = { id: pc.id, from, to, seed };
+  const s = fam.structural(params);
+  // Slower than marked when the piece is above the player's level; never faster than marked.
+  const bpm = Math.max(Math.round(pc.tempo * 0.5), Math.min(pc.tempo, bpmFor(fam, params, Math.min(0, target - s))));
+  const ex = buildExercise(fam, params, bpm, seed);
+  return {
+    id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`,
+    family: 'piece',
+    params,
+    seed,
+    title: ex.title,
+    subtitle: ex.subtitle,
+    keyId: keyId(ex.key),
+    targetBpm: ex.bpm,
+    bpm: Math.max(fam.tempo.min, Math.round((ex.bpm * START_TEMPO) / 2) * 2),
+    difficulty: ex.difficulty,
+    status: 'learning',
+    streak: 0,
+    attempts: 0,
+    bestScore: 0,
+    sig: signature(ex),
+    createdAt: Date.now(),
+    intervalIdx: 0,
+    reviews: 0,
+    lapses: 0,
+  };
+}
+
 export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, seed: number): Item {
+  if (f === 'piece') return newPieceItem(lib, skill, rng, seed);
   const fam = familyById(f);
   const basic = isFoundation(lib);
   const m = stageMastered(lib, f);
@@ -626,7 +684,7 @@ export function skipItem(item: Item, now = Date.now()) {
 
 // ---------------------------------------------------------------- blocks
 
-const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm', 'Reading', 'Studies'];
+const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm', 'Reading', 'Studies', 'Pieces'];
 const catOf = (f: FamilyId) => {
   const c = familyById(f).category;
   return c === 'Coordination' ? 'Rhythm' : c;

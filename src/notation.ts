@@ -204,6 +204,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   container.innerHTML = '';
   const bpb = ex.beatsPerBar;
   const bars = Math.round(ex.totalBeats / bpb);
+  const clefAt = (h: Hand, m: number): 'treble' | 'bass' => ex.barClefs?.[h]?.[m] ?? ex.clefs?.[h] ?? (h === 'R' ? 'treble' : 'bass');
   const hands: Hand[] = ex.slots ? ['R', 'L'] : (['R', 'L'] as Hand[]).filter((h) => ex.events.some((e) => e.hand === h));
   const indexed = ex.events.map((e, i) => ({ e, i }));
   const R = indexed.filter((x) => x.e.hand === 'R');
@@ -280,7 +281,9 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       const staves: Partial<Record<Hand, Stave>> = {};
       for (const h of hands) {
         const st = new Stave(x, h === 'R' || hands.length === 1 ? y0 : yB, w, { spaceAboveStaffLn: 0, spaceBelowStaffLn: 0 });
-        const clef = h === 'R' ? 'treble' : 'bass';
+        const clef = clefAt(h, m);
+        // A clef change inside a system: a small clef at the start of the bar.
+        if (mi > 0 && m > 0 && clefAt(h, m - 1) !== clef) st.addClef(clef, 'small');
         if (mi === 0) {
           st.addClef(clef).addKeySignature(keySpec);
           if (si === 0) st.addTimeSignature(ex.meter ? `${ex.meter.num}/8` : `${bpb}/4`);
@@ -304,7 +307,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       const perStave: { st: Stave; voices: Voice[]; built: Built[]; hand: Hand }[] = [];
       for (const h of hands) {
         const list = h === 'R' ? R : L;
-        const clef = h === 'R' ? 'treble' : 'bass';
+        const clef = clefAt(h, m);
         const has1 = list.some((x) => x.e.voice === 1);
         const voices: Voice[] = [];
         const builtList: Built[] = [];

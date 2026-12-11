@@ -432,3 +432,5 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 }
 .count-in.ci-corner { background: none; place-items: start end; padding: 0.6rem; }
 .count-in.ci-corner span { width: 3.2rem; height: 3.2rem; font-size: 1.6rem; }
+
+.g-credit { color: var(--muted); font-size: 0.82rem; margin: -0.2rem 0 0.8rem; }

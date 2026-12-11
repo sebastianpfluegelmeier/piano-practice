@@ -159,7 +159,7 @@ describe('mistakes weigh heavily', () => {
 describe('musical lengths', () => {
   it('every exercise is 1, 2, 4, 8 or 16 bars and repeats 1×, 2× or 4×', async () => {
     const { autoReps } = await import('../src/engine');
-    for (const f of FAMILIES) {
+    for (const f of FAMILIES.filter((x) => x.id !== 'piece')) { // real pieces keep their own length
       for (let i = 0; i < 80; i++) {
         const { exercise: ex } = generate(f, 1 + (i % 8), 3000 + i);
         const bars = ex.totalBeats / ex.beatsPerBar;

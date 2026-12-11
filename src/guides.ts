@@ -1,4 +1,5 @@
 // "How to play" guides: technique explanations, the fingering for this exact exercise, and figures.
+import { pieceById } from './pieces';
 import type { Exercise, FamilyId, Hand } from './types';
 import { scaleTable } from './fingering';
 import { arpFinger, arp7Finger } from './fingering';
@@ -195,6 +196,17 @@ const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; 
     ],
     mistakes: ['Rushing after rests.', 'Making the LH follow the RH rhythm.'],
     practise: ['Tap the rhythm on your lap with the metronome before playing it.'],
+  },
+  piece: {
+    what: 'A real piece from the teaching repertoire, learned one section (about 8 bars) at a time; when every section is mastered, the whole piece follows.',
+    how: [
+      '<b>Hands separately first.</b> Use Try it: the app waits for each note, so you can work out the notes and the fingering at your own pace.',
+      '<b>Fingering:</b> the numbers are the editor’s. Keep them consistent: the same passage with the same fingers every time is what makes it reliable.',
+      '<b>Slow and clean</b> beats fast and patchy: the practice tempo starts below the marked tempo and rises with clean runs.',
+      '<b>Phrases:</b> listen for where the melody breathes (usually every 2 or 4 bars) and shape it with a slight swell and release.',
+    ],
+    mistakes: ['Practising only from the beginning: the later sections stay weak.', 'Changing fingering from run to run.'],
+    practise: ['The hardest bar alone, very slowly, a few times, then the section again.', 'When the whole piece comes: keep the tempo steady through the joins between sections.'],
   },
   canon: {
     what: 'A canon: one hand plays a tune and the other plays the same tune a little later, like a round. Both hands stay in a five-finger position.',
@@ -395,6 +407,12 @@ function pairFigure(ex: Exercise, upperFinger: number): string[] {
   return out;
 }
 
+function pieceCredit(ex: Exercise): string {
+  const pc = pieceById(String(ex.params.id));
+  if (!pc) return '';
+  return `<p class="g-credit">${esc(pc.title)} · ${esc(pc.composer)}${pc.opus ? `, ${esc(pc.opus)}` : ''}. Engraving from the ${esc(pc.source)}${pc.sourceId ? ` (${esc(pc.sourceId)})` : ''}${pc.typesetter ? `, typeset by ${esc(pc.typesetter)}` : ''}; ${esc(pc.licence)}.</p>`;
+}
+
 export function guideHtml(ex: Exercise): string {
   const t = TEXT[ex.family];
   let fingering = '';
@@ -433,6 +451,7 @@ export function guideHtml(ex: Exercise): string {
     <div class="guide-grid">
       <div class="guide-text">
         <p class="g-what">${t.what}</p>
+        ${ex.family === 'piece' ? pieceCredit(ex) : ''}
         ${p.basic ? sec('Reading the notes', READING) : ''}
         ${fingering ? sec('Fingering for this exercise', fingering) : ''}
         ${sec('How to play it', ul(t.how))}
