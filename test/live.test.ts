@@ -27,9 +27,27 @@ describe('live feedback', () => {
     expect(j.onNote(evs[5].midi, 45, evs[5].beat * beatMs)?.dyn).toBe('soft');
   });
 
-  it('ignores re-striking a note that is still sounding', () => {
+  it('a short note struck twice is an extra note (as in the score)', () => {
     const j = new LiveJudge(ex);
+    expect(evs[0].dur).toBeLessThan(1);
     j.onNote(evs[0].midi, 70, evs[0].beat * beatMs);
-    expect(j.onNote(evs[0].midi, 70, evs[0].beat * beatMs + 0.6 * evs[0].dur * beatMs)).toBeNull();
+    const v = j.onNote(evs[0].midi, 70, evs[0].beat * beatMs + 0.6 * evs[0].dur * beatMs);
+    expect(v?.kind).toBe('extra');
+    expect(v?.midi).toBe(evs[0].midi);
+  });
+
+  it('ignores re-striking a held note that is still sounding', () => {
+    const held = { ...ex, events: ex.events.map((e) => ({ ...e, beat: e.beat * 4, dur: e.dur * 4 })), totalBeats: ex.totalBeats * 4 };
+    const j = new LiveJudge(held);
+    const e = held.events[0];
+    j.onNote(e.midi, 70, e.beat * beatMs);
+    expect(j.onNote(e.midi, 70, (e.beat + 0.6 * e.dur) * beatMs)).toBeNull();
+  });
+
+  it('a key that is not written nearby is a wrong note; count-in notes are not judged', () => {
+    const j = new LiveJudge(ex);
+    const far = Math.max(...ex.events.map((e) => e.midi)) + 7;
+    expect(j.onNote(far, 70, evs[2].beat * beatMs)?.kind).toBe('wrong');
+    expect(j.onNote(far, 70, -2 * beatMs)).toBeNull();
   });
 });

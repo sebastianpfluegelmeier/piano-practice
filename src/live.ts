@@ -1,14 +1,15 @@
 // Live judgement of single notes while a run is playing. Approximate on purpose: it gives quick
-// hints (wrong, early, late, missed, loud, soft); the score after the run is the real verdict.
+// hints (wrong, extra, early, late, missed, loud, soft); the score after the run is the real verdict.
 
 import type { Exercise } from './types';
 import { exerciseTolerance } from './scoring';
 
-export type LiveKind = 'ok' | 'early' | 'late' | 'wrong' | 'missed';
+/** wrong: a key that isn't written here; extra: a written pitch played once too often (or far off its time). */
+export type LiveKind = 'ok' | 'early' | 'late' | 'wrong' | 'extra' | 'missed';
 
 export interface LiveVerdict {
   kind: LiveKind;
-  /** Event index (or chord slot index); missing for wrong notes. */
+  /** Event index (or chord slot index); missing for wrong and extra notes. */
   index?: number;
   errMs?: number;
   dyn?: 'loud' | 'soft';
@@ -66,6 +67,8 @@ export class LiveJudge {
 
   /** A key went down at `t` ms (relative to beat 0, latency-corrected). */
   onNote(midi: number, vel: number, t: number): LiveVerdict | null {
+    // Notes in the count-in or after the end are not judged (the score ignores them too).
+    if (t < -0.5 * this.beatMs || t > (this.ex.totalBeats + 0.5) * this.beatMs) return null;
     if (this.ex.slots) return this.onSlotNote(midi, t);
     let best: Target | null = null;
     for (const g of this.targets) {
@@ -73,9 +76,12 @@ export class LiveJudge {
       if (!best || Math.abs(t - g.t) < Math.abs(t - best.t)) best = g;
     }
     if (!best) {
-      // Re-striking or holding a note that should be sounding (pedal, overlap) is not a mistake.
-      if (this.targets.some((g) => g.midi === midi && t >= g.t - 150 && t <= g.t + g.sustain + 150)) return null;
-      return { kind: 'wrong', midi, beat: t / this.beatMs };
+      // Re-striking a held note (a beat or longer) that should be sounding is harmless, as in the
+      // score; a double strike of a short note is a mistake.
+      if (this.targets.some((g) => g.midi === midi && g.sustain >= this.beatMs - 1 && t >= g.t - 150 && t <= g.t + g.sustain + 150)) return null;
+      // A written pitch close by (already played, or played twice): an extra note; otherwise a wrong key.
+      const near = this.targets.some((g) => g.midi === midi && Math.abs(t - g.t) <= 1.5 * this.beatMs);
+      return { kind: near ? 'extra' : 'wrong', midi, beat: t / this.beatMs };
     }
     best.done = true;
     const err = t - best.t;

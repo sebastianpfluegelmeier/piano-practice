@@ -470,6 +470,7 @@ function drawScore() {
     cur.rendered = null;
   }
   wrap.scrollTop = 0;
+  clearExtraMarks();
   if (lastResult) paintResults(lastResult);
   applyReveal();
 }
@@ -697,6 +698,33 @@ function waitNote(m: number) {
 const SHARP_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const midiName = (m: number) => `${SHARP_NAMES[m % 12]}${Math.floor(m / 12) - 1}`;
 
+/** The live message on screen: when it appeared and how important it is (lower = more). */
+let liveShown = { at: 0, prio: 9 };
+/** A wrong/extra/missed message stays at least this long before something less important replaces it. */
+const LIVE_HOLD_MS = 700;
+
+/** Small marker in the score where a wrong or extra note was played (stays until the next run). */
+function markExtra(midi?: number) {
+  const c = $('#cursor');
+  if (c.hidden || !c.style.left) return;
+  const wrap = $('#score-wrap');
+  const x = parseFloat(c.style.left);
+  const top = parseFloat(c.style.top || '0');
+  // Several at about the same place stack downwards.
+  const near = [...wrap.querySelectorAll<HTMLElement>('.extra-mark')].filter((m) => Math.abs(parseFloat(m.style.left) - x) < 22 && Math.abs(parseFloat(m.dataset.top ?? '0') - top) < 1).length;
+  const m = document.createElement('div');
+  m.className = 'extra-mark';
+  m.textContent = midi !== undefined ? `+${midiName(midi)}` : '+';
+  m.dataset.top = String(top);
+  m.style.left = `${x}px`;
+  m.style.top = `${top + 2 + near * 18}px`;
+  wrap.appendChild(m);
+}
+
+function clearExtraMarks() {
+  document.querySelectorAll('#score-wrap .extra-mark').forEach((m) => m.remove());
+}
+
 function hideLive() {
   clearTimeout(liveTimer);
   const el = document.getElementById('live-fb');
@@ -710,7 +738,9 @@ function hideLive() {
 function showLive(vs: (LiveVerdict | null)[]) {
   const list = vs.filter((v): v is LiveVerdict => !!v);
   if (!list.length || !cur) return;
-  const cls = { ok: 'r-ok', early: 'r-off', late: 'r-off', wrong: 'r-off', missed: 'r-missed' } as const;
+  const cls = { ok: 'r-ok', early: 'r-off', late: 'r-off', wrong: 'r-off', extra: 'r-off', missed: 'r-missed' } as const;
+  // Wrong and extra notes have no note of their own in the score: mark where they happened.
+  for (const v of list) if ((v.kind === 'wrong' || v.kind === 'extra') && v.index === undefined) markExtra(v.midi);
   const rank = { 'r-ok': 0, 'r-off': 1, 'r-missed': 2 } as const;
   for (const v of list) {
     if (v.index === undefined) continue;
@@ -725,14 +755,18 @@ function showLive(vs: (LiveVerdict | null)[]) {
     el.classList.remove('r-ok', 'r-off', 'r-missed');
     el.classList.add(c);
   }
-  // One message for the most important verdict.
-  const order: LiveVerdict['kind'][] = ['wrong', 'missed', 'late', 'early', 'ok'];
+  // One message for the most important verdict; a fresh one isn't replaced by something less important.
+  const order: LiveVerdict['kind'][] = ['wrong', 'extra', 'missed', 'late', 'early', 'ok'];
   const v = [...list].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (b.dyn ? 1 : 0) - (a.dyn ? 1 : 0))[0];
+  const prio = order.indexOf(v.kind);
+  if (liveShown.prio <= 2 && prio > liveShown.prio && performance.now() - liveShown.at < LIVE_HOLD_MS) return;
   const dyn = v.dyn === 'loud' ? 'too loud' : v.dyn === 'soft' ? 'too soft' : '';
   let text = '';
   let kind = '';
-  if (v.kind === 'wrong') {
-    text = v.midi !== undefined ? `Wrong note ${midiName(v.midi)}` : 'Wrong note';
+  if (v.kind === 'wrong' || v.kind === 'extra') {
+    const what = v.kind === 'wrong' ? 'Wrong note' : 'Extra note';
+    const n = list.filter((x) => x.kind === v.kind).length;
+    text = n > 1 ? `${n} ${what.toLowerCase()}s` : v.midi !== undefined ? `${what} ${midiName(v.midi)}` : what;
     kind = 'bad';
   } else if (v.kind === 'missed') {
     const n = list.filter((x) => x.kind === 'missed').length;
@@ -746,6 +780,7 @@ function showLive(vs: (LiveVerdict | null)[]) {
     kind = 'dyn';
   }
   if (!text) return;
+  liveShown = { at: performance.now(), prio };
   let el = document.getElementById('live-fb');
   if (!el) {
     el = document.createElement('div');
@@ -903,6 +938,8 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
   live = settings.liveFeedback ? new LiveJudge(ex) : null;
   liveRep = 0;
   liveRank.clear();
+  liveShown = { at: 0, prio: 9 };
+  clearExtraMarks();
   hideLive();
   mode = countIn > 0 ? 'countin' : 'run';
   syncButtons();
