@@ -303,9 +303,9 @@ function plan(full: Exercise, width: number, tight = false) {
   const geometry = (rs: typeof R, ls: typeof L) => {
     const top = hands[0] === 'R' ? rs : ls;
     const bottom = hands[hands.length - 1] === 'R' ? rs : ls;
-    const topPad = 40 + (top.length ? led(hi(top) - 38) : 0) + labelPad + 12 * stack(top, 0);
-    const midGap = 76 + (rs.length ? led(30 - lo(rs)) : 0) + (ls.length ? led(hi(ls) - 38) : 0);
-    const botPad = 40 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad + 12 * Math.max(0, stack(bottom, hands.length === 2 ? 0 : 1) - 1);
+    const topPad = 30 + (top.length ? led(hi(top) - 38) : 0) + labelPad + 12 * stack(top, 0);
+    const midGap = 64 + (rs.length ? led(30 - lo(rs)) : 0) + (ls.length ? led(hi(ls) - 38) : 0);
+    const botPad = 30 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad + 12 * Math.max(0, stack(bottom, hands.length === 2 ? 0 : 1) - 1);
     return { topPad, midGap, height: topPad + staffH + (hands.length === 2 ? midGap + staffH : 0) + botPad };
   };
 
@@ -334,10 +334,16 @@ function plan(full: Exercise, width: number, tight = false) {
 
 /** Height of the score drawn at `width` (same units as the width). */
 export function scoreHeight(full: Exercise, width: number, tight = false, fingers = true): number {
+  return scoreLayout(full, width, tight, fingers).height;
+}
+
+/** Height and the most bars on one line, for a score drawn at `width`. */
+export function scoreLayout(full: Exercise, width: number, tight = false, fingers = true): { height: number; perLine: number; bars: number } {
   const keep = showFingers;
   showFingers = fingers;
   try {
-    return plan(full, width, tight).totalH;
+    const p = plan(full, width, tight);
+    return { height: p.totalH, perLine: Math.max(...p.systems.map((r) => r.length)), bars: p.bars };
   } finally {
     showFingers = keep;
   }

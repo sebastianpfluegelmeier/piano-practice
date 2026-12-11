@@ -2,7 +2,7 @@ import './style.css';
 import { Midi, type NoteMsg } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
-import { renderScore, scoreHeight, loadNotationFonts, type Rendered } from './notation';
+import { renderScore, scoreLayout, loadNotationFonts, type Rendered } from './notation';
 import { guideHtml } from './guides';
 import { FAMILIES, familyById, autoReps, withRepeats, buildExercise } from './engine';
 import type { Family } from './families/common';
@@ -435,21 +435,27 @@ const MAX_FIT = 1.05;
 
 /** Layout width and display scale so the whole score fits the box, as large as possible. */
 function fitScore(ex: Exercise, bw: number, bh: number): { layout: number; scale: number; tight: boolean } {
+  type Fit = { layout: number; scale: number; tight: boolean; value: number };
+  const at = (layout: number, tight: boolean): Fit => {
+    const l = scoreLayout(ex, layout, tight, settings.fingers);
+    const scale = Math.min(MAX_FIT, bw / layout, bh / l.height);
+    // Long lines are hard to read: more than 4 bars on a line only when that is clearly bigger.
+    return { layout, scale, tight, value: scale - (l.perLine > 4 && l.bars > 4 ? 0.08 : 0) };
+  };
   const search = (tight: boolean) => {
-    let best = { layout: bw, scale: Math.min(1, bh / scoreHeight(ex, bw, tight, settings.fingers)), tight };
+    let best = at(bw, tight);
     for (const k of [1 / MAX_FIT, 0.88, 1.15, 1.25, 1.36, 1.5, 1.65, 1.8, 2]) {
-      const layout = Math.max(320, Math.round(bw * k));
-      const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, tight, settings.fingers));
-      if (scale > best.scale + 0.02) best = { layout, scale, tight };
+      const c = at(Math.max(320, Math.round(bw * k)), tight);
+      if (c.value > best.value + 0.02) best = c;
     }
     return best;
   };
-  // Limited by height: lay the bars out wider so the score fills the width at the same note size.
-  const fill = (b: { layout: number; scale: number; tight: boolean }) => {
+  // Limited by height: lay the bars out wider so the score fills the width at the same note size
+  // (keeping the lines it has).
+  const fill = (b: Fit): Fit => {
     if (b.layout * b.scale >= bw - 2) return b;
-    const layout = Math.round(bw / b.scale);
-    const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, b.tight, settings.fingers));
-    return scale >= b.scale - 0.005 ? { layout, scale, tight: b.tight } : b;
+    const c = at(Math.round(bw / b.scale), b.tight);
+    return c.scale >= b.scale - 0.005 && c.value >= b.value - 0.005 && scoreLayout(ex, c.layout, b.tight, settings.fingers).height >= scoreLayout(ex, b.layout, b.tight, settings.fingers).height - 1 ? c : b;
   };
   const best = fill(search(false));
   if (best.scale >= MIN_FIT) return best;
