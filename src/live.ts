@@ -35,6 +35,8 @@ interface Target {
 
 export class LiveJudge {
   readonly tol: number;
+  /** Time of the last written note (ms). */
+  readonly lastOnset: number;
   private beatMs: number;
   private targets: Target[] = [];
   private norms: number[] = [];
@@ -44,6 +46,8 @@ export class LiveJudge {
   constructor(private ex: Exercise) {
     this.beatMs = 60000 / ex.bpm;
     this.tol = exerciseTolerance(ex);
+    const onsets = ex.slots ? ex.slots.map((x) => x.beat) : ex.events.filter((e) => !e.tied).map((e) => e.beat);
+    this.lastOnset = Math.max(0, ...onsets) * this.beatMs;
     if (ex.slots) return;
     const evs = ex.events.map((e, i) => ({ e, i })).filter((x) => !x.e.tied);
     for (const { e, i } of evs) {
@@ -68,7 +72,8 @@ export class LiveJudge {
   /** A key went down at `t` ms (relative to beat 0, latency-corrected). */
   onNote(midi: number, vel: number, t: number): LiveVerdict | null {
     // Notes in the count-in or after the end are not judged (the score ignores them too).
-    if (t < -0.5 * this.beatMs || t > (this.ex.totalBeats + 0.5) * this.beatMs) return null;
+    // Nor notes played after the last written note (carrying on past the end).
+    if (t < -0.5 * this.beatMs || t > this.lastOnset + 0.5 * this.beatMs) return null;
     if (this.ex.slots) return this.onSlotNote(midi, t);
     let best: Target | null = null;
     for (const g of this.targets) {

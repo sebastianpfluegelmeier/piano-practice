@@ -1,7 +1,7 @@
 import { reading } from './families/reading';
 import { STUDIES } from './families/studies';
 import { piece } from './families/piece';
-import type { Exercise, FamilyId } from './types';
+import type { NoteEvent, Exercise, FamilyId } from './types';
 import type { Ctx, Family } from './families/common';
 import { TECHNIQUE } from './families/technique';
 import { HARMONY } from './families/harmony';
@@ -27,8 +27,26 @@ export function bpmFor(f: Family, p: unknown, td: number): number {
   return Math.min(f.tempo.max, Math.max(f.tempo.min, Math.round(raw / step) * step));
 }
 
+/** The left hand stays where a left hand plays: below about E4, not lower than A1. */
+const LH_TOP = 64;
+const LH_FLOOR = 33;
+
+function leftHandRegister(events: NoteEvent[]): NoteEvent[] {
+  const lh = events.filter((e) => e.hand === 'L');
+  if (!lh.length) return events;
+  let shift = 0;
+  const hi = Math.max(...lh.map((e) => e.midi));
+  const lo = Math.min(...lh.map((e) => e.midi));
+  while (hi - shift > LH_TOP && lo - shift - 12 >= LH_FLOOR) shift += 12;
+  if (!shift) return events;
+  const o = shift / 12;
+  return events.map((e) => (e.hand === 'L' ? { ...e, midi: e.midi - shift, pitch: { ...e.pitch, octave: e.pitch.octave - o } } : e));
+}
+
 export function buildExercise(f: Family, p: unknown, bpm: number, seed: number): Exercise {
-  const built = f.build(p, bpm);
+  const raw = f.build(p, bpm);
+  // Pieces keep their written register; generated exercises keep the LH in its zone.
+  const built = raw.exact ? raw : { ...raw, events: leftHandRegister(raw.events) };
   const structural = f.structural(p);
   // Safety net: loops are 1, 2, 4, 8 or 16 bars (extra bars are rests).
   const bars = built.totalBeats / built.beatsPerBar;

@@ -113,6 +113,25 @@ describe('scoring', () => {
   });
 });
 
+describe('after the end', () => {
+  it('notes played after the last written note are not mistakes', () => {
+    const f = FAMILIES.find((x) => x.id === 'scale')!;
+    const { exercise: ex } = generate(f, 2, 11);
+    const beatMs = 60000 / ex.bpm;
+    const last = Math.max(...ex.events.map((e) => e.beat));
+    const more = [1, 1.5, 2, 3].map((k) => ({ midi: 60 + k * 2, vel: 70, on: (last + k) * beatMs, off: (last + k + 0.4) * beatMs }));
+    const out = scoreRun(ex, [...perfect(ex), ...more]);
+    expect(out.scores.extra).toBe(0);
+    expect(out.scores.notes).toBe(100);
+  });
+
+  it('tolerance grows with the time between notes', async () => {
+    const { timingTolerance } = await import('../src/scoring');
+    expect(timingTolerance(1000, 1000)).toBeGreaterThan(70); // quarters at 60
+    expect(timingTolerance(125, 500)).toBeLessThan(20); // sixteenths at 120
+  });
+});
+
 describe('repetitions', () => {
   it('repeats events back to back and scores all of them', async () => {
     const { withRepeats, autoReps } = await import('../src/engine');

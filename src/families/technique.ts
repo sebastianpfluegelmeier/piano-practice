@@ -64,22 +64,36 @@ export const scale: Family<ScaleP> = {
     const O = p.octaves;
     const n = 7 * O;
     const pairs: [number, number][] = [];
+    /** Length of each note in units of the subdivision (turning notes of the Russian pattern are held). */
+    const units: number[] = [];
     const push = (r: number, l: number) => {
       const last = pairs[pairs.length - 1];
-      if (!last || last[0] !== r || last[1] !== l) pairs.push([r, l]);
+      if (!last || last[0] !== r || last[1] !== l) {
+        pairs.push([r, l]);
+        units.push(1);
+      }
     };
+    // Hold the last note of a segment for two units: 7 new notes + 1 = a full bar of eighths, so every
+    // segment of the Russian pattern starts on a downbeat.
+    const hold = () => (units[units.length - 1] = 2);
     const up = (from: number, to: number, f: (i: number) => [number, number]) => {
       const step = to >= from ? 1 : -1;
       for (let i = from; step > 0 ? i <= to : i >= to; i += step) push(...f(i));
     };
     if (p.pattern === 'russian') {
-      up(0, 7, (i) => [i, i]); // parallel up
+      up(0, 7, (i) => [i, i]); // parallel up (8 notes: one bar)
       up(7, 14, (i) => [i, 14 - i]); // apart
+      hold();
       up(14, 7, (i) => [i, 14 - i]); // together
+      hold();
       up(7, 14, (i) => [i, i]); // parallel up
+      hold();
       up(14, 7, (i) => [i, i]); // parallel down
+      hold();
       up(7, 14, (i) => [i, 14 - i]); // apart
+      hold();
       up(14, 7, (i) => [i, 14 - i]); // together
+      hold();
       up(7, 0, (i) => [i, i]); // down home
     } else if (p.pattern === 'contrary') {
       up(0, n, (i) => [i, -i]);
@@ -98,12 +112,13 @@ export const scale: Family<ScaleP> = {
     const rMax = Math.max(...pairs.map(([r]) => r));
     const lMin = Math.min(...pairs.map(([, l]) => l));
     const lMax = Math.max(...pairs.map(([, l]) => l));
-    const lastOnset = (pairs.length - 1) * d;
+    const onsets = units.map((_, i) => units.slice(0, i).reduce((a, b) => a + b, 0) * d);
+    const lastOnset = onsets[onsets.length - 1];
     const end = endBeat(lastOnset);
     pairs.forEach(([r, l], i) => {
-      const beat = i * d;
+      const beat = onsets[i];
       const last = i === pairs.length - 1;
-      const dur = last ? end - beat : d;
+      const dur = last ? end - beat : units[i] * d;
       const level = p.dyn === 'cresc' ? 0.7 + 0.6 * (Math.abs(r) / maxH) : undefined;
       const opts = { art: (last ? 'normal' : p.art) as 'legato' | 'staccato' | 'normal', level };
       if (p.pattern !== 'L') seq.add('R', deg(p.key, type, r, rhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'R', r, r === rMin, r === rMax) });

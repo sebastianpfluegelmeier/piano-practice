@@ -259,6 +259,59 @@ export function lineBreaks(widths: number[], room: number): number[][] {
   return out;
 }
 
+/** Minimum note-area width of every bar (VexFlow's own measure), cached per exercise. */
+const minWidthCache = new WeakMap<Exercise, number[]>();
+function minBarWidths(
+  full: Exercise,
+  ex: Exercise,
+  bars: number,
+  bpb: number,
+  hands: Hand[],
+  R: { e: NoteEvent; i: number }[],
+  L: { e: NoteEvent; i: number }[],
+  clefAt: (h: Hand, m: number) => 'treble' | 'bass',
+): number[] {
+  const hit = minWidthCache.get(full);
+  if (hit && hit.length === bars) return hit;
+  const keySpec = vfKeySpec(ex.key);
+  const out: number[] = [];
+  for (let m = 0; m < bars; m++) {
+    const m0 = m * bpb;
+    const m1 = m0 + bpb;
+    try {
+      const fmt = new Formatter();
+      const all: Voice[] = [];
+      for (const h of hands) {
+        const list = h === 'R' ? R : L;
+        const clef = clefAt(h, m);
+        const has1 = list.some((x) => x.e.voice === 1);
+        const voices: Voice[] = [];
+        for (const v of (has1 ? [0, 1] : [0]) as (0 | 1)[]) {
+          const groups = groupsOf(list.filter((x) => x.e.voice === v && x.e.beat >= m0 - EPS && x.e.beat < m1 - EPS));
+          if (!groups.length) continue;
+          const b = buildVoice(groups, m0, m1, clef, v, h, v === 1 ? 'ghost' : 'rest', has1);
+          const voice = (ex.meter ? new Voice({ numBeats: ex.meter.num, beatValue: 8 }) : new Voice({ numBeats: bpb, beatValue: 4 })).setMode(Voice.Mode.SOFT);
+          voice.addTickables(b.notes);
+          voices.push(voice);
+        }
+        if (!voices.length) continue;
+        try {
+          Accidental.applyAccidentals(voices, keySpec);
+        } catch {
+          /* no automatic accidentals */
+        }
+        fmt.joinVoices(voices);
+        all.push(...voices);
+      }
+      out.push(all.length ? fmt.preCalculateMinTotalWidth(all) : 0);
+    } catch {
+      out.push(0);
+    }
+  }
+  minWidthCache.set(full, out);
+  return out;
+}
+
 /** Layout of a score at a given width: systems (bars per line) and vertical spacing. */
 function plan(full: Exercise, width: number, tight = false) {
   const reps = full.reps ?? 1;
@@ -315,8 +368,13 @@ function plan(full: Exercise, width: number, tight = false) {
     return Math.max(1, s.size);
   };
   const headW = 70 + 9 * keyAccidentals(ex.key);
-  /** Natural width of a bar from its number of onsets; `tight` packs dense bars closer (to avoid scrolling). */
-  const barWidth = (m: number) => (tight ? Math.max(100, 30 + onsetsIn(m) * 20) : Math.max(120, 30 + onsetsIn(m) * 26));
+  /**
+   * Natural width of a bar from its number of onsets; `tight` packs dense bars closer (to avoid
+   * scrolling). Never less than what the notes really need (measured once per exercise), or notes
+   * would spill over the barline.
+   */
+  const need = minBarWidths(full, ex, bars, bpb, hands, R, L, clefAt);
+  const barWidth = (m: number) => Math.max(tight ? Math.max(100, 30 + onsetsIn(m) * 20) : Math.max(120, 30 + onsetsIn(m) * 26), need[m] + 22);
   const left = 14;
   const usable = width - left - 10;
   const systems = lineBreaks(Array.from({ length: bars }, (_, m) => barWidth(m)), usable - headW);
@@ -341,6 +399,7 @@ export function scoreHeight(full: Exercise, width: number, tight = false, finger
 export function scoreLayout(full: Exercise, width: number, tight = false, fingers = true): { height: number; perLine: number; bars: number } {
   const keep = showFingers;
   showFingers = fingers;
+  meterMode = !!full.meter;
   try {
     const p = plan(full, width, tight);
     return { height: p.totalH, perLine: Math.max(...p.systems.map((r) => r.length)), bars: p.bars };

@@ -711,10 +711,8 @@ function waitNote(m: number) {
 const SHARP_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const midiName = (m: number) => `${SHARP_NAMES[m % 12]}${Math.floor(m / 12) - 1}`;
 
-/** The live message on screen: when it appeared and how important it is (lower = more). */
-let liveShown = { at: 0, prio: 9 };
-/** A wrong/extra/missed message stays at least this long before something less important replaces it. */
-const LIVE_HOLD_MS = 700;
+/** A live hint stays fully visible this long, then fades. */
+const LIVE_SHOW_MS = 900;
 
 /** Small marker in the score where a wrong or extra note was played (stays until the next run). */
 function markExtra(midi?: number) {
@@ -730,7 +728,9 @@ function markExtra(midi?: number) {
   m.textContent = midi !== undefined ? `+${midiName(midi)}` : '+';
   m.dataset.top = String(top);
   m.style.left = `${x}px`;
-  m.style.top = `${top + 2 + near * 18}px`;
+  // At the bottom edge of the line, clear of the live bubbles (which sit at the top).
+  const height = parseFloat(c.style.height || '0');
+  m.style.top = `${top + Math.max(0, height - 18) - near * 18}px`;
   wrap.appendChild(m);
 }
 
@@ -739,9 +739,7 @@ function clearExtraMarks() {
 }
 
 function hideLive() {
-  clearTimeout(liveTimer);
-  const el = document.getElementById('live-fb');
-  if (el) el.className = 'live-fb';
+  document.querySelectorAll('#score-wrap .live-fb').forEach((el) => el.remove());
 }
 
 /**
@@ -771,8 +769,6 @@ function showLive(vs: (LiveVerdict | null)[]) {
   // One message for the most important verdict; a fresh one isn't replaced by something less important.
   const order: LiveVerdict['kind'][] = ['wrong', 'extra', 'missed', 'late', 'early', 'ok'];
   const v = [...list].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (b.dyn ? 1 : 0) - (a.dyn ? 1 : 0))[0];
-  const prio = order.indexOf(v.kind);
-  if (liveShown.prio <= 2 && prio > liveShown.prio && performance.now() - liveShown.at < LIVE_HOLD_MS) return;
   const dyn = v.dyn === 'loud' ? 'too loud' : v.dyn === 'soft' ? 'too soft' : '';
   let text = '';
   let kind = '';
@@ -793,28 +789,39 @@ function showLive(vs: (LiveVerdict | null)[]) {
     kind = 'dyn';
   }
   if (!text) return;
-  liveShown = { at: performance.now(), prio };
-  let el = document.getElementById('live-fb');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'live-fb';
-    $('#score-wrap').appendChild(el);
-  }
-  const c = $('#cursor');
+  // Each hint is its own bubble: a new one doesn't remove the last, every bubble fades on its own.
+  const wrap = $('#score-wrap');
+  const el = document.createElement('div');
   el.textContent = text;
   el.className = `live-fb show lf-${kind}`;
+  wrap.appendChild(el);
+  const c = $('#cursor');
   // Left of the cursor, over what was just played, so the notes ahead stay readable.
   const x = parseFloat(c.style.left || '0');
   const w = el.offsetWidth;
-  el.style.left = `${x - w - 10 >= 0 ? x - w - 10 : x + 10}px`;
-  el.style.top = `${parseFloat(c.style.top || '0') + 2}px`;
-  clearTimeout(liveTimer);
-  // Fully visible for half a second, then a slow fade (CSS) over the next second.
-  liveTimer = window.setTimeout(() => el!.classList.remove('show'), 500);
+  const h = el.offsetHeight;
+  const left = x - w - 10 >= 0 ? x - w - 10 : x + 10;
+  // Below any bubble still on screen in the same place.
+  let top = parseFloat(c.style.top || '0') + 2;
+  const others = [...wrap.querySelectorAll<HTMLElement>('.live-fb')].filter((o) => o !== el && !o.classList.contains('gone'));
+  for (let k = 0; k < 6; k++) {
+    const hit = others.some((o) => {
+      const ol = parseFloat(o.style.left), ot = parseFloat(o.style.top);
+      return ol < left + w + 4 && left < ol + o.offsetWidth + 4 && ot < top + h + 2 && top < ot + o.offsetHeight + 2;
+    });
+    if (!hit) break;
+    top += h + 4;
+  }
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  // Fully visible for a moment, then a slow fade (CSS), then gone.
+  window.setTimeout(() => el.classList.remove('show'), LIVE_SHOW_MS);
+  window.setTimeout(() => el.classList.add('gone'), LIVE_SHOW_MS + 600);
+  window.setTimeout(() => el.remove(), LIVE_SHOW_MS + 1300);
 }
 
-/** Tempos below this get soft ticks between the metronome clicks. */
-const SUB_CLICK_BPM = 60;
+/** Up to this tempo (inclusive) the metronome also clicks the subdivisions. */
+const SUB_CLICK_MAX = 75;
 /** Eighth-note meters: below this (quarter) tempo the eighths inside each group tick softly. */
 const METER_SUB_BPM = 72;
 
@@ -875,7 +882,7 @@ async function startRun(countInBars = 1) {
 
 /** The soft in-between ticks of one beat (a run's last beat normally has none: it ends there). */
 function scheduleSubTicks(ex: Exercise, t0: number, b: number) {
-  if (ex.meter || ex.bpm >= SUB_CLICK_BPM || b < 0) return;
+  if (ex.meter || ex.bpm > SUB_CLICK_MAX || b < 0) return;
   const n = beatTicks(ex)(b);
   const beatSec = 60 / ex.bpm;
   for (let k = 1; k < n; k++) audio.click(t0 + (b + k / n) * beatSec, 'sub');
@@ -908,8 +915,8 @@ function scheduleClicks(ex: Exercise, t0: number, from: number, to: number) {
     for (const p of meterPulses(ex, from, to)) audio.click(t0 + p.beat * beatSec, p.kind);
     return;
   }
-  // Below 60 BPM soft ticks between the beats (eighths or triplets) shorten the wait.
-  audio.clicks(t0, 60 / ex.bpm, from, to, ex.beatsPerBar, ex.bpm < SUB_CLICK_BPM ? beatTicks(ex) : undefined);
+  // Up to 75 BPM soft ticks between the beats (eighths or triplets) shorten the wait.
+  audio.clicks(t0, 60 / ex.bpm, from, to, ex.beatsPerBar, ex.bpm <= SUB_CLICK_MAX ? beatTicks(ex) : undefined);
 }
 
 /** The exercise cut at `beats` (for a provisional score of what has been played so far). */
@@ -951,7 +958,6 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
   live = settings.liveFeedback ? new LiveJudge(ex) : null;
   liveRep = 0;
   liveRank.clear();
-  liveShown = { at: 0, prio: 9 };
   clearExtraMarks();
   hideLive();
   mode = countIn > 0 ? 'countin' : 'run';
@@ -1695,7 +1701,6 @@ function bindUsersPanel() {
 let calib: { taps: number[]; clicks: number[] } | null = null;
 let live: LiveJudge | null = null;
 let liveRep = 0;
-let liveTimer = 0;
 /** Live colour per note element, with the repetition it belongs to (worst wins within one). */
 const liveRank = new Map<Element, { rep: number; rank: number }>();
 let micCal: { notes: number[]; vels: number[]; onNote: () => void } | null = null;

@@ -66,7 +66,9 @@ export function exerciseTolerance(ex: Exercise): number {
 
 /** Timing tolerance in ms for a typical note spacing `sub` at a beat length `beatMs` (see score()). */
 export function timingTolerance(sub: number, beatMs: number): number {
-  return clamp(Math.max(Math.min(0.12 * sub, 40), 0.05 * Math.min(sub, beatMs)), 20, 80);
+  // Timing errors grow with the time between notes (Weber's law): proportional, plus a little for
+  // measuring jitter. Slow notes get more room, fast runs less.
+  return clamp(8 + 0.07 * Math.min(sub, beatMs), 15, 110);
 }
 
 export function accuracy(missed: number, extra: number, expected: number): number {
@@ -110,10 +112,8 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
 
   // Typical gap between distinct onsets → timing tolerance.
   const sub = noteSpacing(ex);
-  // Timing tolerance: mostly absolute at normal tempos (good players are within ~10–20 ms
-  // whatever the note length): 12 % of the note spacing, 20–40 ms. At slow tempos placing a note
-  // after a long wait is harder, so it becomes relative: 5 % of the time between cues (a beat,
-  // or the note spacing when notes come faster), up to 80 ms. Only matters below ~75 BPM.
+  // Timing tolerance: 7 % of the time between cues (the note spacing, at most a beat) + 8 ms,
+  // 15–110 ms: about 78 ms for quarters at 60 BPM, 17 ms for sixteenths at 120 BPM.
   const tol = timingTolerance(sub, beatMs);
   const perfect = Math.max(5, tol / 8);
 
@@ -168,7 +168,8 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
       results.push({ eventIndex: x.i, status: 'missed', errMs: null, vel: null });
     }
   }
-  const endMs = ex.totalBeats * beatMs;
+  // Notes played after the last written note (carrying on past the end) are not judged.
+  const endMs = Math.max(0, ...evs.map((x) => x.t)) + 0.5 * beatMs;
   // Unmatched notes are mistakes, except a note that is part of a chord/note that should be sounding
   // at that moment (overlap into the next chord, re-striking a held or tied chord): that is harmless.
   // Only for held notes (a beat or longer): a double strike in a fast passage is still a mistake.
@@ -179,7 +180,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
     (p, pi) =>
       !used.has(pi) &&
       p.on > -0.5 * beatMs &&
-      p.on < endMs + 0.5 * beatMs &&
+      p.on < endMs &&
       !sounding.some((s) => s.midi === p.midi && p.on >= s.from && p.on <= s.to),
   ).length;
   const matched = match.size;
