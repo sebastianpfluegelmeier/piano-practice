@@ -205,9 +205,8 @@ function tieIndexes(a: StaveNote, c: StaveNote): [number[], number[]] {
   return [fi, li];
 }
 
-export function renderScore(container: HTMLElement, full: Exercise, width: number, opts: { fingers?: boolean } = {}): Rendered {
-  meterMode = !!full.meter;
-  showFingers = opts.fingers ?? true;
+/** Layout of a score at a given width: systems (bars per line) and vertical spacing. */
+function plan(full: Exercise, width: number, tight = false) {
   const reps = full.reps ?? 1;
   // Draw one pass; repeats are shown with repeat barlines and "×n".
   const ex: Exercise =
@@ -220,7 +219,6 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
           totalBeats: full.baseBeats ?? full.totalBeats,
         }
       : full;
-  container.innerHTML = '';
   const bpb = ex.beatsPerBar;
   const bars = Math.round(ex.totalBeats / bpb);
   const clefAt = (h: Hand, m: number): 'treble' | 'bass' => ex.barClefs?.[h]?.[m] ?? ex.clefs?.[h] ?? (h === 'R' ? 'treble' : 'bass');
@@ -231,13 +229,23 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
 
   // Vertical room for ledger lines.
   const led = (n: number) => Math.max(0, Math.ceil(n / 2)) * 10;
-  const topLed = R.length ? led(Math.max(...R.map((x) => diatonic(x.e))) - 38) : L.length ? led(Math.max(...L.map((x) => diatonic(x.e))) - 26) : 0;
-  const topPad = 40 + topLed + (ex.labels ? 16 : 0) + (ex.events.some((e) => e.finger && e.hand === (R.length ? "R" : "L")) ? 12 : 0);
-  const midGap = 76 + (R.length ? led(30 - Math.min(...R.map((x) => diatonic(x.e)))) : 0) + (L.length ? led(Math.max(...L.map((x) => diatonic(x.e))) - 26) : 0);
-  const botLed = L.length ? led(18 - Math.min(...L.map((x) => diatonic(x.e)))) : R.length ? led(30 - Math.min(...R.map((x) => diatonic(x.e)))) : 0;
-  const botPad = 40 + botLed + (ex.labels?.some((l) => l.roman) ? 14 : 0);
+  // Height on the staff in treble-clef steps (bass clef sits 12 steps lower), so clef changes are respected.
+  const onStaff = (x: { e: NoteEvent }) => diatonic(x.e) + (clefAt(x.e.hand, Math.floor(x.e.beat / bpb + 1e-6)) === 'bass' ? 12 : 0);
+  const hi = (list: typeof R) => Math.max(...list.map(onStaff));
+  const lo = (list: typeof R) => Math.min(...list.map(onStaff));
   const staffH = 40;
-  const sysH = topPad + staffH + (hands.length === 2 ? midGap + staffH : 0) + botPad;
+  const labelPad = ex.labels ? 16 : 0;
+  const fingerPad = ex.events.some((e) => e.finger && e.hand === (R.length ? 'R' : 'L')) ? 12 : 0;
+  const romanPad = ex.labels?.some((l) => l.roman) ? 14 : 0;
+  /** Vertical layout of one system from the notes in it: ledger room above, between and below the staves. */
+  const geometry = (rs: typeof R, ls: typeof L) => {
+    const top = hands[0] === 'R' ? rs : ls;
+    const bottom = hands[hands.length - 1] === 'R' ? rs : ls;
+    const topPad = 40 + (top.length ? led(hi(top) - 38) : 0) + labelPad + fingerPad;
+    const midGap = 76 + (rs.length ? led(30 - lo(rs)) : 0) + (ls.length ? led(hi(ls) - 38) : 0);
+    const botPad = 40 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad;
+    return { topPad, midGap, height: topPad + staffH + (hands.length === 2 ? midGap + staffH : 0) + botPad };
+  };
 
   // Horizontal layout: measure widths from note density.
   const onsetsIn = (m: number) => {
@@ -245,13 +253,15 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
     return Math.max(1, s.size);
   };
   const headW = 70 + 9 * keyAccidentals(ex.key);
+  /** Natural width of a bar from its number of onsets; `tight` packs dense bars closer (to avoid scrolling). */
+  const barWidth = (m: number) => (tight ? Math.max(100, 30 + onsetsIn(m) * 20) : Math.max(120, 30 + onsetsIn(m) * 26));
   const left = 14;
   const usable = width - left - 10;
   const systems: number[][] = [];
   let row: number[] = [];
   let rowW = headW;
   for (let m = 0; m < bars; m++) {
-    const w = Math.max(120, 30 + onsetsIn(m) * 26);
+    const w = barWidth(m);
     if (row.length && rowW + w > usable) {
       systems.push(row);
       row = [];
@@ -261,9 +271,30 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
     rowW += w;
   }
   if (row.length) systems.push(row);
+  // Each system is as tall as its own notes need (like engraved music), stacked top to bottom.
+  const inBars = (list: typeof R, ms: number[]) => list.filter((x) => x.e.beat >= ms[0] * bpb - EPS && x.e.beat < (ms[ms.length - 1] + 1) * bpb - EPS);
+  let y = 0;
+  const geo = systems.map((ms) => {
+    const g = { ...geometry(inBars(R, ms), inBars(L, ms)), top: y };
+    y += g.height;
+    return g;
+  });
+  const totalH = y + 10;
+  return { ex, reps, bpb, bars, clefAt, hands, R, L, staffH, geo, barWidth, headW, left, usable, systems, totalH };
+}
+
+/** Height of the score drawn at `width` (same units as the width). */
+export function scoreHeight(full: Exercise, width: number, tight = false): number {
+  return plan(full, width, tight).totalH;
+}
+
+export function renderScore(container: HTMLElement, full: Exercise, width: number, opts: { fingers?: boolean; tight?: boolean } = {}): Rendered {
+  meterMode = !!full.meter;
+  showFingers = opts.fingers ?? true;
+  const { ex, reps, bpb, bars, clefAt, hands, R, L, staffH, geo, barWidth, headW, left, usable, systems, totalH } = plan(full, width, opts.tight);
+  container.innerHTML = '';
 
   const renderer = new Renderer(container as HTMLDivElement, Renderer.Backends.SVG);
-  const totalH = systems.length * sysH + 10;
   renderer.resize(width, totalH);
   const ctx = renderer.getContext();
   const svg = container.querySelector('svg') as SVGSVGElement;
@@ -285,14 +316,15 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   const labelPos: { beat: number; x: number; y: number; text: string; roman?: string; ry: number; idx: number }[] = [];
 
   systems.forEach((ms, si) => {
-    const y0 = si * sysH + topPad;
+    const { top: sysTop, height: sysH, topPad, midGap } = geo[si];
+    const y0 = sysTop + topPad;
     const yB = y0 + staffH + midGap;
     // distribute width proportionally
-    const raw = ms.map((m) => Math.max(120, 30 + onsetsIn(m) * 26));
+    const raw = ms.map(barWidth);
     const rawSum = raw.reduce((a, b) => a + b, 0);
     const scale = si === systems.length - 1 && ms.length < (systems[0]?.length ?? 1) ? Math.min(1.4, (usable - headW) / rawSum) : (usable - headW) / rawSum;
     let x = left;
-    sysInfo.push({ top: si * sysH, height: sysH, startBeat: ms[0] * bpb, endBeat: (ms[ms.length - 1] + 1) * bpb });
+    sysInfo.push({ top: sysTop, height: sysH, startBeat: ms[0] * bpb, endBeat: (ms[ms.length - 1] + 1) * bpb });
     ms.forEach((m, mi) => {
       const w = raw[mi] * scale + (mi === 0 ? headW : 0);
       const m0 = m * bpb;
@@ -416,12 +448,12 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         const a = anchors.filter((an) => an.sys === si && an.k === 2 && Math.abs(an.beat - l.beat) < EPS);
         const lx = a.length ? Math.min(...a.map((q) => q.x)) : startX + ((l.beat - m0) / bpb) * (x + w - startX - 10);
         if (!a.length) anchors.push({ beat: l.beat, x: lx, sys: si, k: 2 });
-        labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: si * sysH + sysH - 10, idx: li });
+        labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: sysTop + sysH - 10, idx: li });
       }
       // Bar edges, so the cursor keeps moving through rests and up to the barline.
       anchors.push({ beat: m0, x: startX - 6, sys: si, k: 1 }, { beat: m1, x: x + w - 4, sys: si, k: 0 });
       barInfo.push({ bar: m, sys: si, x0: startX - 2, x1: x + w - 3 });
-      if (m === bars - 1 && reps > 1) repeatMark = { x: x + w - 4, y: si * sysH + 14 };
+      if (m === bars - 1 && reps > 1) repeatMark = { x: x + w - 4, y: sysTop + 14 };
       x += w;
     });
   });

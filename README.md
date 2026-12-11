@@ -86,7 +86,7 @@ A new player picks where to start. These are starting points on one path, not se
 
 ## How to play
 
-Every exercise has a "How to play" panel (opens automatically the first time you meet a type): what it trains, the fingering for the exact exercise (scale and arpeggio fingering tables and keyboard diagrams), how to play it, common mistakes and how to practise. Standard fingerings are also printed in the score (toggle in Settings).
+Every exercise has a "How to play" pop-up (opens automatically the first time you meet a type): what it trains, the fingering for the exact exercise (scale and arpeggio fingering tables and keyboard diagrams), how to play it, common mistakes and how to practise. Standard fingerings are also printed in the score (toggle in Settings).
 
 ## Difficulty and progression
 
@@ -104,6 +104,8 @@ Overall = (timing, dynamics, articulation) × accuracy. Accuracy counts every mi
 ## Running on an iPad
 
 iPadOS browsers have no Web MIDI. Open the app in **MIDIWeb Browser** (free, App Store), connect the FP-10 by USB-C ↔ USB-B cable or Bluetooth MIDI. On a Mac, Chrome or Edge work directly.
+
+On a tablet or desktop (at least about 740 × 530 px) the practice view is one screen that never scrolls: status line (level, block, run n/N, clean runs), title and tempo, the score scaled to fill the rest, a strip with the instructions or the last result, the controls and a small keyboard strip (can be switched off in Settings). The score is laid out to fit: more bars per line and a smaller size for tall music, larger for short exercises, tighter spacing for dense pieces; only a few very dense piece sections still scroll, following the cursor line by line. "How to play" and the full run details (chart, notes) are pop-ups. Phones keep the scrolling layout.
 
 Without a piano you can still click the on-screen keyboard or use the computer keyboard (A W S E D F T G Y H U J K, X/C = octave up/down).
 

@@ -2,7 +2,7 @@ import './style.css';
 import { Midi, type NoteMsg } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
-import { renderScore, loadNotationFonts, type Rendered } from './notation';
+import { renderScore, scoreHeight, loadNotationFonts, type Rendered } from './notation';
 import { guideHtml } from './guides';
 import { FAMILIES, familyById, autoReps, withRepeats, buildExercise } from './engine';
 import type { Family } from './families/common';
@@ -79,6 +79,10 @@ function showView(v: string) {
   }
 }
 
+function applyKeyboardSetting() {
+  document.documentElement.classList.toggle('no-kbd', !settings.keyboard);
+}
+
 function setTheme(t: store.Settings['theme']) {
   if (t === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
@@ -115,53 +119,55 @@ function midiLabel() {
 
 function practiceSkeleton() {
   $('#view-practice').innerHTML = `
-    <section class="run-panel" aria-label="Level">
-      <div class="run-meta"><span><strong id="fam-name"></strong><span id="fam-sep"> · </span><span id="fam-cat"></span></span><span id="lvl-label"></span></div>
-      <div class="progress-track" title="Your level (bar) and this exercise (mark)"><div class="progress-fill" id="lvl-bar"></div><div class="progress-mark" id="diff-mark"></div></div>
-      <div class="run-submeta"><span id="diff-label"></span><span id="runs-label"></span></div>
-      <div class="block-row">
+    <section class="pv-status" aria-label="Progress">
+      <div class="st-group">
+        <span class="st-fam"><strong id="fam-name"></strong><span id="fam-sep"> · </span><span id="fam-cat"></span></span>
+        <span class="st-level" id="st-level">
+          <span id="lvl-label"></span>
+          <span class="progress-track" title="Your level (bar) and this exercise (mark)"><span class="progress-fill" id="lvl-bar"></span><span class="progress-mark" id="diff-mark"></span></span>
+        </span>
         <span class="block-info"><span class="pips" id="block-dots"></span><span id="block-label"></span></span>
-        <span class="block-info"><span id="item-label"></span><span class="pips" id="clean-dots"></span></span>
       </div>
+      <div class="st-group st-run"><span id="item-label"></span><span class="pips" id="clean-dots"></span></div>
+      <div class="st-sub"><span id="diff-label"></span><span id="runs-label"></span></div>
     </section>
-    <article class="exercise-card">
-      <div class="ex-head">
-        <div>
-          <p class="ex-kicker" id="ex-kicker"></p>
-          <h2 id="ex-title"></h2>
-          <p class="ex-sub" id="ex-sub"></p>
-        </div>
-        <div class="ex-tempo">
-          <button class="tempo-step" id="tempo-down" type="button" aria-label="Slower">−</button>
-          <div class="tempo-box"><strong id="ex-bpm"></strong><span>BPM</span></div>
-          <button class="tempo-step" id="tempo-up" type="button" aria-label="Faster">+</button>
-        </div>
+    <div class="pv-head">
+      <div class="pv-title">
+        <p class="ex-kicker" id="ex-kicker"></p>
+        <h2 id="ex-title"></h2>
+        <p class="ex-sub" id="ex-sub"></p>
       </div>
-      <p class="ex-instr" id="ex-instr"></p>
       <div class="ex-meta" id="ex-meta"></div>
-      <div class="guide" id="guide" hidden></div>
-      <div class="score-wrap" id="score-wrap">
-        <div class="score" id="score"></div>
-        <div class="cursor" id="cursor" hidden></div>
-        <div class="count-in" id="count-in" hidden><span></span></div>
+      <div class="ex-tempo">
+        <button class="tempo-step" id="tempo-down" type="button" aria-label="Slower">−</button>
+        <div class="tempo-box"><strong id="ex-bpm"></strong><span>BPM</span></div>
+        <button class="tempo-step" id="tempo-up" type="button" aria-label="Faster">+</button>
       </div>
+    </div>
+    <div class="score-wrap" id="score-wrap">
+      <div class="score" id="score"></div>
+      <div class="cursor" id="cursor" hidden></div>
+      <div class="count-in" id="count-in" hidden><span></span></div>
+    </div>
+    <div class="pv-strip">
+      <p class="ex-instr" id="ex-instr"></p>
       <div class="results" id="results" hidden></div>
-    </article>
+    </div>
     <div class="controls">
-      <button class="quiet-button" id="btn-guide" type="button" aria-expanded="false">How to play</button>
+      <button class="quiet-button" id="btn-guide" type="button">How to play</button>
       <button class="quiet-button" id="btn-listen" type="button">Listen</button>
       <button class="quiet-button" id="btn-try" type="button">Try it</button>
-      <button class="primary-button" id="btn-start" type="button">Start</button>
-      <span class="spacer"></span>
+      <p class="feedback" id="feedback" aria-live="polite"></p>
       <button class="quiet-button" id="btn-next" type="button">Skip</button>
+      <button class="primary-button" id="btn-start" type="button">Start</button>
     </div>
-    <p class="feedback" id="feedback" aria-live="polite"></p>
     <div class="keyboard" id="keyboard" aria-label="Keyboard"></div>`;
   kb = new Keyboard($('#keyboard'));
   kb.onPress = (m, on) => midi.inject({ type: on ? 'on' : 'off', midi: m, vel: 80, t: now() });
-  $('#btn-listen').onclick = () => (mode === 'listen' ? stopAll() : listen());
-  $('#btn-try').onclick = () => (mode === 'try' ? stopAll('Stopped.') : startTry());
-  $('#btn-start').onclick = () => mainAction();
+  $('#btn-listen').onclick = () => (closeModal(), mode === 'listen' ? stopAll() : listen());
+  $('#btn-try').onclick = () => (closeModal(), mode === 'try' ? stopAll('Stopped.') : startTry());
+  $('#btn-start').onclick = () => (closeModal(), mainAction());
+  $('#ex-instr').onclick = () => toggleGuide(true);
   $('#btn-next').onclick = () => {
     stopAll();
     if (item) skipItem(item);
@@ -185,23 +191,41 @@ function guideSeen(): Set<string> {
   }
 }
 
+// ---------------------------------------------------------------- pop-up (guide, run details)
+
+let modalKind: 'guide' | 'results' | null = null;
+let modalCleanup: (() => void) | null = null;
+
+function openModal(kind: 'guide' | 'results', title: string, html: string) {
+  closeModal();
+  $('#modal-title').textContent = title;
+  $('#modal-body').innerHTML = html;
+  $('#modal-body').scrollTop = 0;
+  $('#modal').hidden = false;
+  modalKind = kind;
+  $('#btn-guide')?.classList.toggle('is-on', kind === 'guide');
+}
+
+function closeModal() {
+  if ($('#modal').hidden) return;
+  $('#modal').hidden = true;
+  $('#modal-body').innerHTML = '';
+  modalCleanup?.();
+  modalCleanup = null;
+  modalKind = null;
+  document.getElementById('btn-guide')?.classList.remove('is-on');
+}
+
 function toggleGuide(open?: boolean) {
-  const g = $('#guide');
-  const show = open ?? g.hidden;
-  if (show && cur) g.innerHTML = guideHtml(cur.ex);
-  g.hidden = !show;
-  const b = $('#btn-guide');
-  b.classList.toggle('is-on', show);
-  b.setAttribute('aria-expanded', String(show));
-  b.textContent = show ? 'Hide how to play' : 'How to play';
-  if (show && cur) {
-    const seen = guideSeen();
-    seen.add(cur.family.id);
-    try {
-      localStorage.setItem('pp-guide-seen', JSON.stringify([...seen]));
-    } catch {
-      /* ignore */
-    }
+  const show = open ?? modalKind !== 'guide';
+  if (!show || !cur) return closeModal();
+  openModal('guide', `How to play: ${cur.family.name}`, guideHtml(cur.ex));
+  const seen = guideSeen();
+  seen.add(cur.family.id);
+  try {
+    localStorage.setItem('pp-guide-seen', JSON.stringify([...seen]));
+  } catch {
+    /* ignore */
   }
 }
 
@@ -315,15 +339,16 @@ function updateLevelPanel() {
   const b = lib.session.block;
   if (b && item) {
     $('#block-dots').innerHTML = b.slots.map((_, i) => `<i class="${i < b.index ? 'done' : i === b.index ? 'cur' : ''}"></i>`).join('');
-    $('#block-label').textContent = `Exercise ${b.index + 1} of ${b.slots.length} in this block`;
+    $('#block-label').textContent = `Exercise ${b.index + 1} of ${b.slots.length}`;
+    $('#block-label').title = 'Exercises in this block';
     const kind = item.reviewing ? 'Review' : item.lapses && item.status === 'learning' ? 'Relearning' : 'New';
     const tempo = item.reviewing ? `full tempo ${item.targetBpm}` : item.bpm >= item.targetBpm ? `full tempo ${item.targetBpm}` : `tempo ${item.bpm} → ${item.targetBpm}`;
     const left = Math.max(0, settings.minutesPerItem * 60 - (item.timeSpent ?? 0));
     const timeLeft = item.reviewing ? '' : ` · ${Math.floor(left / 60)}:${String(Math.round(left % 60)).padStart(2, '0')} left`;
     const runSecs = (cur.ex.totalBeats * 60) / cur.ex.bpm;
     const cap = runSecs < SHORT_RUN_SECONDS ? MAX_ATTEMPTS_SHORT : MAX_ATTEMPTS;
-    const runs = item.reviewing ? '' : ` · run ${Math.min(cap, item.attempts + 1)}/${cap}`;
-    $('#item-label').textContent = `${kind} · ${tempo}${timeLeft}${runs} · clean`;
+    const runs = item.reviewing ? '' : ` · <b class="run-no">Run ${Math.min(cap, item.attempts + 1)}/${cap}</b>`;
+    $('#item-label').innerHTML = `${esc(kind)} · ${esc(tempo)}${esc(timeLeft)}${runs} · clean`;
     const need = item.reviewing ? 1 : CLEAN_NEEDED;
     const have = item.reviewing ? 0 : item.streak;
     $('#clean-dots').innerHTML = Array.from({ length: need }, (_, i) => `<i class="${i < have ? 'done' : ''}"></i>`).join('');
@@ -353,7 +378,8 @@ function showExercise() {
   updateLevelPanel();
   const firstTime = !guideSeen().has(family.id);
   if (firstTime) toggleGuide(true);
-  else if (!$('#guide').hidden) $('#guide').innerHTML = guideHtml(ex);
+  else if (modalKind === 'guide') $('#modal-body').innerHTML = guideHtml(ex);
+  else if (modalKind === 'results') closeModal();
   const ms = ex.slots ? [48, 84] : ex.events.map((e) => e.midi);
   kb.setRange(Math.min(...ms), Math.max(...ms));
   kb.setHints([]);
@@ -387,33 +413,73 @@ function applyReveal() {
   wrap.querySelectorAll('.reveal-mask').forEach((m) => m.remove());
   const r = cur?.rendered;
   if (!r || revealBar === null) return;
-  const scale = r.svg.clientWidth / r.svg.viewBox.baseVal.width;
+  const { scale, x: ox, y: oy } = scoreFrame(r);
   for (const b of r.bars) {
     if (b.bar <= revealBar) continue;
     const sys = r.systems[b.sys];
     const m = document.createElement('div');
     m.className = 'reveal-mask';
-    m.style.left = `${b.x0 * scale + 4}px`;
-    m.style.top = `${sys.top * scale + 4}px`;
+    m.style.left = `${b.x0 * scale + ox}px`;
+    m.style.top = `${sys.top * scale + oy}px`;
     m.style.width = `${(b.x1 - b.x0) * scale}px`;
     m.style.height = `${sys.height * scale}px`;
     wrap.appendChild(m);
   }
 }
 
+/** Single-screen layout (tablet / desktop): the score is scaled to fit its box. */
+const fitMQ = matchMedia('(min-width: 46rem) and (min-height: 33rem)');
+/** Smallest scale before the score scrolls instead (1 = 10 px staff spaces). */
+const MIN_FIT = 0.7;
+const MAX_FIT = 1.3;
+
+/** Layout width and display scale so the whole score fits the box, as large as possible. */
+function fitScore(ex: Exercise, bw: number, bh: number): { layout: number; scale: number; tight: boolean } {
+  const search = (tight: boolean) => {
+    let best = { layout: bw, scale: Math.min(1, bh / scoreHeight(ex, bw, tight)), tight };
+    for (const k of [1 / MAX_FIT, 0.88, 1.15, 1.25, 1.36, 1.5, 1.65, 1.8, 2]) {
+      const layout = Math.max(320, Math.round(bw * k));
+      const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, tight));
+      if (scale > best.scale + 0.02) best = { layout, scale, tight };
+    }
+    return best;
+  };
+  const best = search(false);
+  if (best.scale >= MIN_FIT) return best;
+  // Dense music: pack the notes closer rather than scroll.
+  const packed = search(true);
+  if (packed.scale >= MIN_FIT) return packed;
+  // Too tall even when small: keep a readable size and scroll system by system.
+  return { layout: Math.round(bw / 0.85), scale: 0.85, tight: false };
+}
+
 function drawScore() {
   if (!cur) return;
   const el = $('#score');
-  const w = Math.max(320, Math.round(el.clientWidth || 900));
+  const wrap = $('#score-wrap');
+  const bw = Math.max(320, Math.round((wrap.clientWidth || 900) - 8));
+  const fit = fitMQ.matches && wrap.clientHeight > 160 ? fitScore(cur.ex, bw, wrap.clientHeight - 8) : null;
   try {
-    cur.rendered = renderScore(el, cur.ex, w, { fingers: settings.fingers });
+    cur.rendered = renderScore(el, cur.ex, fit ? fit.layout : bw, { fingers: settings.fingers, tight: fit?.tight });
+    // The renderer leaves a pixel size inline; the viewBox decides the proportions instead.
+    cur.rendered.svg.style.height = 'auto';
+    cur.rendered.svg.style.width = fit ? `${Math.round(fit.layout * fit.scale)}px` : '';
   } catch (err) {
     console.error(err);
     el.innerHTML = `<p class="empty" style="padding:1rem">Could not draw this exercise: ${esc(String(err))}</p>`;
     cur.rendered = null;
   }
+  wrap.scrollTop = 0;
   if (lastResult) paintResults(lastResult);
   applyReveal();
+}
+
+/** Where the drawn score sits inside the score box (scroll-independent) and its scale. */
+function scoreFrame(r: Rendered) {
+  const wrap = $('#score-wrap');
+  const a = r.svg.getBoundingClientRect();
+  const b = wrap.getBoundingClientRect();
+  return { scale: a.width / r.svg.viewBox.baseVal.width, x: a.left - b.left + wrap.scrollLeft, y: a.top - b.top + wrap.scrollTop };
 }
 
 function syncButtons() {
@@ -485,8 +551,7 @@ function placeCursor(beat: number) {
   if (!r || !r.anchors.length) return;
   const base = cur!.ex.baseBeats ?? cur!.ex.totalBeats;
   if ((cur!.ex.reps ?? 1) > 1) beat = Math.min(beat, cur!.ex.totalBeats - 1e-6) % base;
-  const svgW = r.svg.viewBox.baseVal.width;
-  const scale = r.svg.clientWidth / svgW;
+  const { scale, x: ox, y: oy } = scoreFrame(r);
   let i = 0;
   while (i + 1 < r.anchors.length && r.anchors[i + 1].beat <= beat) i++;
   const a = r.anchors[i];
@@ -496,11 +561,11 @@ function placeCursor(beat: number) {
   const sys = r.systems[a.sys];
   const c = $('#cursor');
   c.hidden = false;
-  c.style.left = `${x * scale + 4}px`;
-  c.style.top = `${sys.top * scale + 4}px`;
+  c.style.left = `${x * scale + ox}px`;
+  c.style.top = `${sys.top * scale + oy}px`;
   c.style.height = `${sys.height * scale}px`;
   const wrap = $('#score-wrap');
-  const top = sys.top * scale;
+  const top = sys.top * scale + oy;
   if (top < wrap.scrollTop || top + sys.height * scale > wrap.scrollTop + wrap.clientHeight) wrap.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
 }
 
@@ -732,6 +797,7 @@ let chainScores: number[] = [];
 let lastBg: { out: ScoreOutput; before: number; after: number; step: Step } | null = null;
 
 async function startRun(countInBars = 1) {
+  closeModal();
   if (!cur) return;
   stopAll();
   clearMarks();
@@ -1161,32 +1227,47 @@ function showResults(out: ScoreOutput, before: number, after: number, step: Step
   const verdict: Record<Step['outcome'], string> = {
     mastered: 'Mastered', clean: `Clean ${item?.streak ?? 1}/${CLEAN_NEEDED}`, faster: 'Tempo up', stay: 'Same tempo', hold: 'One more', slower: 'Slower', parked: 'Tomorrow', reviewed: 'Review passed', lapsed: 'Relearn',
   };
+  const verdictCls = good || passed ? 'pass' : 'fail';
+  const levelText = step.ratingOutcome === null ? `Level ${fmtLevel(after)}` : `Level ${fmtLevel(before)} → <b>${fmtLevel(after)}</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})`;
+  const mini = (label: string, v: number | null) =>
+    v === null ? '' : `<div class="rs-sub"><span class="lbl">${label}</span><span class="val">${v}</span><span class="bar"><i style="width:${v}%"></i></span></div>`;
+  const mistakes = s.missed + s.extra;
   const el = $('#results');
   el.hidden = false;
   el.innerHTML = `
-    <div class="result-big">
-      <div class="num">${s.overall}</div>
-      <div class="verdict ${good || passed ? 'pass' : 'fail'}">${verdict[step.outcome]}</div>
-      <div class="delta">${step.ratingOutcome === null ? `Level ${fmtLevel(after)}` : `Level ${fmtLevel(before)} → <b>${fmtLevel(after)}</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})`}</div>
-    </div>
-    <div>
-      <div class="subscores">
-        ${sub('Accuracy', s.notes)}${sub('Timing', s.timing)}${sub('Dynamics', s.dynamics)}${sub('Articulation', s.articulation)}
+    <div class="rs-num">${s.overall}</div>
+    <div class="rs-verdict"><span class="verdict ${verdictCls}">${verdict[step.outcome]}</span><span class="rs-level">${levelText}</span></div>
+    <div class="rs-subs">${mini('Accuracy', s.notes)}${mini('Timing', s.timing)}${mini('Dynamics', s.dynamics)}${mini('Articulation', s.articulation)}</div>
+    <div class="rs-mistakes"><b>${mistakes === 0 ? 'No mistakes' : `${mistakes} mistake${mistakes === 1 ? '' : 's'}`}</b><span>${mistakes === 0 ? `${s.matched} notes` : `${s.missed} missed · ${s.extra} wrong/extra`}</span></div>
+    <button class="quiet-button rs-more" id="btn-details" type="button">Details</button>`;
+  const details = `
+    <div class="res-detail">
+      <div class="result-big">
+        <div class="num">${s.overall}</div>
+        <div class="verdict ${verdictCls}">${verdict[step.outcome]}</div>
+        <div class="delta">${levelText}</div>
       </div>
-      <ul class="result-notes">${notes.join('')}</ul>
-    </div>
-    <div class="chart">
-      <h3>Timing per note (early ↑ / late ↓) and velocity</h3>
-      <div class="chart-fig" id="chart-fig"><svg></svg></div>
-      <div class="legend"><span><i style="background:var(--accent)"></i>Right hand</span><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--danger)"></i>Missed</span><span><i style="background:var(--muted);border-radius:1px;height:2px"></i>Velocity</span></div>
-    </div>
-    <div class="controls" style="grid-column:1/-1;margin-top:0">
-      <span class="step-msg">${esc(step.message)} ${step.done ? '“Next exercise” shows the next one; Start begins it.' : 'Continue starts the next run.'}</span>
+      <div>
+        <div class="subscores">
+          ${sub('Accuracy', s.notes)}${sub('Timing', s.timing)}${sub('Dynamics', s.dynamics)}${sub('Articulation', s.articulation)}
+        </div>
+        <ul class="result-notes">${notes.join('')}</ul>
+      </div>
+      <div class="chart">
+        <h3>Timing per note (early ↑ / late ↓) and velocity</h3>
+        <div class="chart-fig" id="chart-fig"><svg></svg></div>
+        <div class="legend"><span><i style="background:var(--accent)"></i>Right hand</span><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--danger)"></i>Missed</span><span><i style="background:var(--muted);border-radius:1px;height:2px"></i>Velocity</span></div>
+      </div>
+      <p class="step-msg">${esc(step.message)} ${step.done ? '“Next exercise” shows the next one; Start begins it.' : 'Continue starts the next run.'}</p>
     </div>`;
-  const fig = $('#chart-fig');
-  const draw = () => drawChart(fig.querySelector('svg')!, out, fig.clientWidth, fig.clientHeight);
-  const ro = new ResizeObserver(draw);
-  ro.observe(fig);
+  $('#btn-details').onclick = () => {
+    openModal('results', `Run details: ${cur?.ex.title ?? ''}`, details);
+    const fig = $('#chart-fig');
+    const draw = () => drawChart(fig.querySelector('svg')!, out, fig.clientWidth, fig.clientHeight);
+    const ro = new ResizeObserver(draw);
+    ro.observe(fig);
+    modalCleanup = () => ro.disconnect();
+  };
   feedback(step.message, good ? 'success' : step.outcome === 'slower' || step.outcome === 'lapsed' ? 'error' : '');
 }
 
@@ -1356,7 +1437,8 @@ function renderProgress() {
         <label class="quiet-button" style="display:inline-flex;align-items:center;cursor:pointer">Import JSON<input id="import-input" type="file" accept="application/json,.json" hidden></label>
       </div>
       <p class="feedback" id="backup-msg"></p>
-    </section>`;
+    </section>
+    <p class="footnote">Runs and progress are saved in this browser, per player. Export them above to keep a copy.</p>`;
   for (const b of el.querySelectorAll<HTMLButtonElement>('[data-fam]')) b.onclick = () => {
     selectedFamily = b.dataset.fam as FamilyId;
     renderProgress();
@@ -1616,6 +1698,7 @@ function renderSettings() {
             .join('')}</select>
           <small id="challenge-help">${esc(CHALLENGES[challengeOf(lib)].help)} Applies to new exercises.</small>
         </label>
+        <label class="check"><input id="s-kbd" type="checkbox"${settings.keyboard ? ' checked' : ''}> Show the on-screen keyboard (small strip under the buttons)</label>
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
         <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
         <label class="check"><input id="s-auto" type="checkbox"${settings.autoContinue ? ' checked' : ''}> Keep going: a run at ${AUTO_SCORE}+ by its last bar flows straight into the next one (up to ${CHAIN_MAX} in a row)</label>
@@ -1670,6 +1753,11 @@ function renderSettings() {
   };
   ($('#s-lat') as HTMLInputElement).onchange = (e) => {
     settings.latencyMs = Math.round(Number((e.target as HTMLInputElement).value) || 0);
+    void saveSettings();
+  };
+  ($('#s-kbd') as HTMLInputElement).onchange = (e) => {
+    settings.keyboard = (e.target as HTMLInputElement).checked;
+    applyKeyboardSetting();
     void saveSettings();
   };
   ($('#s-hints') as HTMLInputElement).onchange = (e) => {
@@ -2086,7 +2174,8 @@ async function dynCalibrate() {
 
 async function loadState() {
   users = await store.loadUsers();
-  settings = await store.loadSettings(uid());
+  settings = store.enableNewFamilies(await store.loadSettings(uid()), FAMILIES.map((f) => f.id));
+  applyKeyboardSetting();
   skill = await store.loadSkill(uid());
   lib = await store.loadLibrary(uid());
   // Replace unfinished exercises made by older generators (random-root chord drills, one-key rhythms).
@@ -2126,15 +2215,28 @@ async function boot() {
   void midi.init();
   await loadNotationFonts();
   loadCurrent();
+  // Redraw the score when its box changes size (window, rotation, keyboard on/off), never mid-run.
   let rt = 0;
-  window.addEventListener('resize', () => {
+  let lastBox = '';
+  new ResizeObserver(() => {
+    const w = $('#score-wrap');
+    const box = `${w.clientWidth}x${w.clientHeight}`;
+    if (box === lastBox || !w.clientWidth) return;
+    lastBox = box;
     clearTimeout(rt);
     rt = window.setTimeout(() => {
       if (mode !== 'run' && mode !== 'countin' && !$('#view-practice').hidden) {
         drawScore();
         if (mode === 'try') showWaitGroup();
       }
-    }, 200);
+    }, 150);
+  }).observe($('#score-wrap'));
+  $('#modal-close').onclick = () => closeModal();
+  $('#modal').onclick = (e) => {
+    if (e.target === $('#modal')) closeModal();
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal();
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTheme(settings.theme));
 }

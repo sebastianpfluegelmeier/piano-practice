@@ -21,21 +21,29 @@
   <main class="app-shell" id="app">
     <header class="topbar">
       <h1>Piano Practice</h1>
+      <nav class="activity-tabs" aria-label="Views">
+        <button class="activity-tab active" data-view="practice" type="button">Practice</button>
+        <button class="activity-tab" data-view="progress" type="button">Progress</button>
+        <button class="activity-tab" data-view="settings" type="button">Settings</button>
+      </nav>
       <div class="topbar-actions">
         <div class="user-ctl" id="user-ctl"></div>
         <button class="quiet-button midi-pill" id="midi-pill" type="button"><span class="midi-dot"></span><span id="midi-label">Connecting MIDI…</span></button>
       </div>
     </header>
-    <nav class="activity-tabs" aria-label="Views">
-      <button class="activity-tab active" data-view="practice" type="button">Practice</button>
-      <button class="activity-tab" data-view="progress" type="button">Progress</button>
-      <button class="activity-tab" data-view="settings" type="button">Settings</button>
-    </nav>
     <section class="view" id="view-practice"><p class="empty">Loading…</p></section>
     <section class="view" id="view-progress" hidden></section>
     <section class="view" id="view-settings" hidden></section>
-    <p class="footnote">Runs and progress are saved in this browser, per player. Export them from Progress.</p>
   </main>
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 id="modal-title"></h2>
+        <button class="quiet-button" id="modal-close" type="button">Close</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

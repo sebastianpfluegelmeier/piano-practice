@@ -21,6 +21,20 @@ export interface Settings {
   autoContinue: boolean; // good runs flow into the next one (up to 3) // hints (wrong, early, late, loud, soft) while playing
   reps: 'auto' | 1 | 2 | 4;
   minutesPerItem: number;
+  /** On-screen keyboard under the controls. */
+  keyboard: boolean;
+  /** Families that existed when this player's settings were last saved; any newer one starts enabled. */
+  known?: FamilyId[];
+}
+
+/** The families before the enabled list started tracking new ones. */
+const ORIGINAL_FAMILIES: FamilyId[] = ['scale', 'arpeggio', 'thumbUnder', 'thirds', 'ricochet', 'octaves', 'trill', 'rotation', 'independence', 'slurs', 'chords', 'progression', 'rhythm', 'coordination'];
+
+/** Turn on families added since the settings were saved (they could not have been switched off). */
+export function enableNewFamilies(s: Settings, all: FamilyId[]): Settings {
+  const known = s.known ?? ORIGINAL_FAMILIES;
+  const fresh = all.filter((f) => !known.includes(f));
+  return { ...s, enabled: [...new Set([...s.enabled, ...fresh])], known: [...all] };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -39,10 +53,11 @@ export const DEFAULT_SETTINGS: Settings = {
   autoContinue: true,
   reps: 'auto',
   minutesPerItem: 3,
+  keyboard: true,
 };
 
 /** Settings that belong to a player; the rest (MIDI, latency, sound, theme) belong to the device. */
-export const USER_KEYS = ['enabled', 'passThreshold', 'unlockAll', 'reps', 'minutesPerItem', 'fingers', 'hints', 'liveFeedback', 'autoContinue'] as const;
+export const USER_KEYS = ['enabled', 'known', 'passThreshold', 'unlockAll', 'reps', 'minutesPerItem', 'fingers', 'hints', 'liveFeedback', 'autoContinue'] as const;
 type UserPrefs = Partial<Pick<Settings, (typeof USER_KEYS)[number]>>;
 const userPart = (s: Partial<Settings>): UserPrefs => Object.fromEntries(USER_KEYS.filter((k) => k in s).map((k) => [k, s[k]])) as UserPrefs;
 
