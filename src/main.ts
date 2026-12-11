@@ -273,7 +273,8 @@ function changeTempo(dir: number) {
 
 /** The item's exercise, repeated back to back (4× unless the pattern is long). */
 function repeated(it: Item) {
-  const base = exerciseOf(it);
+  // Sight-reading never repeats: a new tune every time.
+  const base = it.family === 'reading' ? exerciseOf({ ...it, params: { ...it.params, seed: randomSeed() } }) : exerciseOf(it);
   const max = familyById(it.family).maxReps ?? 4;
   return withRepeats(base, settings.reps === 'auto' ? autoReps(base, max) : Math.min(settings.reps, max));
 }
@@ -362,7 +363,41 @@ function showExercise() {
         ? 'Free voicing: you choose the notes.'
         : 'Listen or try it at your own pace first, then start with the metronome.',
   );
+  revealBar = isReading() ? -1 : null;
+  if (isReading()) feedback('The tune appears bar by bar once you press Start: the first bar during the count-in, each next bar while you play the one before.');
   drawScore();
+}
+
+// ---------------------------------------------------------------- sight-reading reveal
+
+/** Bars after this one are covered (sight-reading); null = everything visible. */
+let revealBar: number | null = null;
+const isReading = () => cur?.family.id === 'reading';
+
+function setReveal(bar: number | null) {
+  if (bar === revealBar) return;
+  revealBar = bar;
+  applyReveal();
+}
+
+/** Cover the note area of every bar after `revealBar` (clef, key and time signature stay visible). */
+function applyReveal() {
+  const wrap = $('#score-wrap');
+  wrap.querySelectorAll('.reveal-mask').forEach((m) => m.remove());
+  const r = cur?.rendered;
+  if (!r || revealBar === null) return;
+  const scale = r.svg.clientWidth / r.svg.viewBox.baseVal.width;
+  for (const b of r.bars) {
+    if (b.bar <= revealBar) continue;
+    const sys = r.systems[b.sys];
+    const m = document.createElement('div');
+    m.className = 'reveal-mask';
+    m.style.left = `${b.x0 * scale + 4}px`;
+    m.style.top = `${sys.top * scale + 4}px`;
+    m.style.width = `${(b.x1 - b.x0) * scale}px`;
+    m.style.height = `${sys.height * scale}px`;
+    wrap.appendChild(m);
+  }
 }
 
 function drawScore() {
@@ -377,6 +412,7 @@ function drawScore() {
     cur.rendered = null;
   }
   if (lastResult) paintResults(lastResult);
+  applyReveal();
 }
 
 function syncButtons() {
@@ -427,6 +463,7 @@ function pct(xs: number[], p: number): number | null {
 }
 
 function stopAll(msg?: string) {
+  if (revealBar !== null && revealBar >= 0) setReveal(null);
   stopLagMonitor();
   cancelAnimationFrame(raf);
   audio.stopAll();
@@ -490,6 +527,7 @@ function listen() {
     }
   } else for (const e of ex.events.slice(0, ex.baseEvents || undefined).filter((x) => !x.tied).map((x) => ({ ...x, dur: x.dur + tiedLength(ex.events, x) })))
     play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
+  setReveal(null);
   mode = 'listen';
   syncButtons();
   const listenEnd = soundEnd({ ...ex, totalBeats: oneBeats }, ex.events.slice(0, ex.baseEvents || undefined), ex.slots?.slice(0, ex.baseSlots || undefined));
@@ -533,6 +571,7 @@ function startTry() {
     groups.push(...[...map.values()].sort((a, b) => a.beat - b.beat));
   }
   wait = { groups, gi: 0, got: new Set(), errors: 0 };
+  setReveal(null);
   mode = 'try';
   syncButtons();
   feedback('Play at your own pace. The highlighted notes are next.');
@@ -698,6 +737,12 @@ async function startRun(countInBars = 1) {
   pendingRun = null;
   chainScores = [];
   $('#results').hidden = true;
+  if (isReading() && item) {
+    // A fresh tune for every run, hidden except for the first bar.
+    cur.ex = repeated(item);
+    revealBar = 0;
+    drawScore();
+  }
   const ctx = await audio.ready();
   audio.volume = settings.metronome;
   const { ex } = cur;
@@ -786,6 +831,8 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
     const beat = (t - t0Perf) / beatMs;
     if (beat < 0) {
       ci.hidden = !(countIn > 0);
+      // Sight-reading: keep the first bar readable during the count-in.
+      ci.classList.toggle('ci-corner', isReading());
       ciNum.textContent = String(Math.max(1, Math.floor(beat + countIn) + 1));
       audio.sampleClock();
     } else {
@@ -807,6 +854,7 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
         }
       }
       placeCursor(Math.min(beat, ex.totalBeats));
+      if (revealBar !== null) setReveal(Math.floor(Math.min(beat, ex.totalBeats - 1e-6) / ex.beatsPerBar) + 1);
       if (live) {
         // A new repetition starts with a clean score.
         const rep = ex.baseBeats ? Math.floor(Math.min(beat, ex.totalBeats - 1e-6) / ex.baseBeats) : 0;
@@ -860,7 +908,7 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
  * run would lead to. Returns the plan, or null.
  */
 function planNext(ex: Exercise, t0: number, n: number): { ex: Exercise; t0: number; t0Perf: number } | null {
-  if (!settings.autoContinue || n >= CHAIN_MAX || !cur || !item || !played.length) return null;
+  if (!settings.autoContinue || n >= CHAIN_MAX || !cur || !item || !played.length || isReading()) return null;
   const beatMs = 60000 / ex.bpm;
   const cutBeat = ex.totalBeats > ex.beatsPerBar ? ex.totalBeats - ex.beatsPerBar : ex.totalBeats / 2;
   const nowRel = now() - t0Perf - settings.latencyMs;
@@ -972,6 +1020,7 @@ async function finishPending() {
 }
 
 function endChain(res: { out: ScoreOutput; before: number; after: number; step: Step }) {
+  setReveal(null);
   lastResult = res.out;
   lastStep = res.step;
   mode = 'result';
@@ -994,6 +1043,7 @@ async function finishRun() {
   const { ex } = cur;
   if (!played.length) {
     if (lastBg) return endChain(lastBg);
+    setReveal(null);
     mode = 'idle';
     syncButtons();
     feedback(

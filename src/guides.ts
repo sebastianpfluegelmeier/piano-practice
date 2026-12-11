@@ -196,6 +196,21 @@ const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; 
     mistakes: ['Rushing after rests.', 'Making the LH follow the RH rhythm.'],
     practise: ['Tap the rhythm on your lap with the metronome before playing it.'],
   },
+  reading: {
+    what: 'Sight-reading: a new tune every time, and each bar only appears while you play the one before it. You learn to read ahead and to keep going.',
+    how: [
+      '<b>Look ahead, not down.</b> While your hands play this bar, your eyes are already on the next one. Feel the keys instead of looking at them; a glance at the hands costs you the next bar.',
+      '<b>Landmarks:</b> middle C (one ledger line below the treble staff, one above the bass staff), treble G (the line the treble clef curls around), bass F (the line between the two dots of the bass clef). Find a note by counting from the nearest landmark.',
+      '<b>Read intervals, not single notes:</b> line to the next space is a step, line to the next line a skip (a third). The shape on the page is the shape under your fingers.',
+      '<b>Check the key signature first</b>, while the count-in runs: every F (or B…) in it is sharp (or flat) in the whole piece.',
+      '<b>Never stop.</b> A wrong note is gone; a stop breaks the beat. Leave notes out if you have to, but keep counting and land on the next downbeat.',
+    ],
+    mistakes: ['Stopping to fix a wrong note.', 'Looking at the hands and losing your place.', 'Reading note by note instead of seeing the shape.'],
+    practise: [
+      'Use the count-in: read the key signature and the whole first bar before you start.',
+      'If it is too fast, lower the tempo; reading at a steady slow tempo beats fast and stopping.',
+    ],
+  },
   coordination: {
     what: 'Two independent hands: an accompaniment pattern under a melody, with different rhythms and touches.',
     how: [

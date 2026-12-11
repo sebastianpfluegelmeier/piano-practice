@@ -2,11 +2,11 @@
 // spaced review of mastered items, gradual unlocking and staged variants.
 import type { Exercise, FamilyId, RunScores } from './types';
 import { FAMILIES, familyById, generate, retempo, buildExercise } from './engine';
-import { keyId, makeKey, type Key } from './theory';
+import { keyId, makeKey, keyAccidentals, type Key } from './theory';
 import { keyWeightFn, ratingOf, targetDifficulty, INITIAL_RATING, type SkillState } from './skill';
 import type { Rng } from './rng';
 
-export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm'];
+export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm', 'reading'];
 export const UNLOCK_ORDER: FamilyId[] = [
   'arpeggio', 'progression', 'coordination', 'trill', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
 ];
@@ -65,7 +65,7 @@ export const DEFAULT_CHALLENGE: Challenge = 'challenging';
 export const challengeOf = (lib: Library): Challenge => lib.profile?.challenge ?? DEFAULT_CHALLENGE;
 const pace = (lib: Library) => CHALLENGES[challengeOf(lib)];
 export const ENTRY_NAMES: Record<Entry, string> = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' };
-export const BEGINNER_START: FamilyId[] = ['rhythm', 'scale', 'chords'];
+export const BEGINNER_START: FamilyId[] = ['rhythm', 'scale', 'chords', 'reading'];
 export const BEGINNER_UNLOCK: FamilyId[] = ['coordination', 'arpeggio', 'progression'];
 /** Mastered beginner exercises before moving on to the normal (intermediate) track. */
 export const GRADUATE_AFTER = 15;
@@ -75,6 +75,8 @@ export const ADVANCED_BONUS = 4;
 export const INITIAL_BY_ENTRY: Record<Entry, number> = { beginner: 0.8, intermediate: INITIAL_RATING, advanced: 3.0 };
 /** Level of untouched types right after the beginner track. */
 export const GRADUATE_RATING = 1.7;
+/** Sight-reading: most notes per second by stage (≈ 56 BPM in long notes at first). */
+export const READ_MAX_NPS = [0.75, 0.9, 1.1, 1.35, 1.6, 1.9, 2.3, 2.8];
 /** Beginner tempo ceiling by stage (whole, half and quarter notes only). */
 export const BASIC_MAX_BPM = [66, 72, 80];
 const DAY = 86_400_000;
@@ -238,6 +240,18 @@ export function fitStage(f: FamilyId, p: any, mastered: number): any {
     const allowed = [2, 3, 4, 6, 8].filter((c) => c <= maxChords(st));
     return { ...p, length: allowed.includes(p.length) ? p.length : allowed[allowed.length - 1 - (p.seed % 2 && allowed.length > 1 ? 1 : 0)] };
   }
+  if (f === 'reading') {
+    // Trim to the stage (most random draws would be rejected otherwise).
+    const hands = p.hands === 'both' && st < 3 ? (p.seed % 2 ? 'R' : 'L') : p.hands;
+    return {
+      ...p,
+      hands: hands === 'L' && st < 1 ? 'R' : hands,
+      range: Math.min(p.range, st),
+      motion: Math.min(p.motion, st < 1 ? 0 : st < 3 ? 1 : 2),
+      tier: Math.min(p.tier, st < 2 ? 0 : st < 4 ? 1 : 2),
+      bars: st < 2 ? 4 : p.bars,
+    };
+  }
   return p;
 }
 
@@ -286,6 +300,12 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
     case 'rhythm':
       if (p.tier > 1 + st || (p.lhPulse && st < 1) || (p.poly !== 'none' && st < 3)) return false;
       break;
+    case 'reading':
+      // No sharps or flats at first, then one more per stage.
+      if (p.key && keyAccidentals(p.key as Key) > st) return false;
+      if ((p.hands === 'L' && st < 1) || (p.hands === 'both' && st < 3)) return false;
+      if (p.range > st || p.motion > (st < 1 ? 0 : st < 3 ? 1 : 2) || p.tier > (st < 2 ? 0 : st < 4 ? 1 : 2) || (p.bars === 8 && st < 2)) return false;
+      break;
     case 'coordination': {
       const lhStage: Record<string, number> = { block: 0, rootFifth: 0, waltz: 1, alberti: 1, broken: 1, stride: 2 };
       if ((lhStage[p.lh] ?? 0) > st || p.rhTier > 1 + st) return false;
@@ -326,6 +346,11 @@ export function basicParams(f: FamilyId, p: any, st: number): any {
       return { ...p, key: C_MAJOR, lh: st < 1 ? 'block' : pickH(['block', 'rootFifth']), rhTier: 0, contrast: false, basic: true };
     case 'chords':
       return { ...p, tier: 1, count, key: C_MAJOR, style: 'triad', inversion: 'root', perBar, free: false, basic: true };
+    case 'reading': {
+      // Beginners stay between C3 and C5: the left hand reads the upper part of the bass staff.
+      const hand = st < 1 ? 'R' : pickH(['R', 'L'] as const);
+      return { ...p, key: C_MAJOR, hands: hand, range: hand === 'L' ? 0 : Math.min(p.range, st, 1), motion: Math.min(p.motion, st < 1 ? 0 : 1), tier: 0, bars: 4, basic: true };
+    }
     case 'progression':
       return { ...p, key: C_MAJOR, level: 1, style: 'triad', length: count, perBar, comp: false, free: false, basic: true };
     default:
@@ -382,6 +407,12 @@ export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, 
       : generate(fam, target, seed, kw, fresh, MAX_TEMPO_PART, adjust);
   }
   let ex = g.exercise;
+  // Sight-reading: the speed of reading grows with the stage, not with the level.
+  if (f === 'reading' && !basic) {
+    const nps = READ_MAX_NPS[Math.min(READ_MAX_NPS.length - 1, stageOf(m))];
+    const cap = Math.max(fam.tempo.min, Math.round((nps * 60) / fam.density(g.params) / 2) * 2);
+    if (ex.bpm > cap) ex = buildExercise(fam, g.params, cap, seed);
+  }
   let difficulty = ex.difficulty;
   if (basic) {
     const st = stageOf(m);
@@ -561,7 +592,7 @@ export function skipItem(item: Item, now = Date.now()) {
 
 // ---------------------------------------------------------------- blocks
 
-const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm'];
+const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm', 'Reading'];
 const catOf = (f: FamilyId) => {
   const c = familyById(f).category;
   return c === 'Coordination' ? 'Rhythm' : c;

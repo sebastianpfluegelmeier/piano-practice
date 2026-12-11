@@ -5,7 +5,8 @@ export type Hand = 'L' | 'R';
 export type FamilyId =
   | 'scale' | 'arpeggio' | 'thumbUnder' | 'thirds' | 'ricochet' | 'octaves'
   | 'trill' | 'rotation' | 'independence' | 'slurs'
-  | 'chords' | 'progression' | 'rhythm' | 'coordination';
+  | 'chords' | 'progression' | 'rhythm' | 'coordination'
+  | 'reading';
 
 export type Articulation = 'legato' | 'staccato' | 'normal';
 

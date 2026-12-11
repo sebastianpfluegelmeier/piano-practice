@@ -225,10 +225,10 @@ h1 { margin: 0; font-size: clamp(1.35rem, 4vw, 1.75rem); font-weight: 720; lette
 .score-svg .r-ok path, .score-svg .r-ok text, .score-svg text.chord-label.r-ok { fill: #167b57; stroke: #167b57; }
 .score-svg .r-off path, .score-svg .r-off text, .score-svg text.chord-label.r-off { fill: #c27800; stroke: #c27800; }
 .score-svg .r-missed path, .score-svg .r-missed text, .score-svg text.chord-label.r-missed { fill: #c8372d; stroke: #c8372d; }
-.cursor { position: absolute; top: 0; width: 3px; margin-left: -1.5px; border-radius: 3px; background: color-mix(in srgb, #245fe5 70%, transparent); pointer-events: none; transition: left 60ms linear; }
+.cursor { position: absolute; z-index: 2; top: 0; width: 3px; margin-left: -1.5px; border-radius: 3px; background: color-mix(in srgb, #245fe5 70%, transparent); pointer-events: none; transition: left 60ms linear; }
 .cursor[hidden] { display: none; }
 .count-in {
-  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; pointer-events: none;
   background: color-mix(in srgb, var(--paper) 55%, transparent);
 }
 .count-in[hidden] { display: none; }
@@ -424,3 +424,11 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .auto-next[hidden] { display: none; }
 .auto-next.an-good { background: #167b57; }
 @keyframes auto-pop { from { scale: 0.85; opacity: 0; } to { scale: 1; opacity: 1; } }
+
+/* ---------- sight-reading: bars not revealed yet ---------- */
+.reveal-mask {
+  position: absolute; z-index: 1; pointer-events: none; border-radius: 6px;
+  background: repeating-linear-gradient(135deg, var(--paper) 0 10px, color-mix(in srgb, var(--paper) 92%, #8a948f) 10px 20px);
+}
+.count-in.ci-corner { background: none; place-items: start end; padding: 0.6rem; }
+.count-in.ci-corner span { width: 3.2rem; height: 3.2rem; font-size: 1.6rem; }

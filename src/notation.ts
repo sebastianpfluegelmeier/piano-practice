@@ -12,6 +12,8 @@ export interface Rendered {
   /** Cursor anchors: x position and system for each distinct onset beat. */
   anchors: { beat: number; x: number; sys: number; k?: number }[];
   systems: { top: number; height: number; startBeat: number; endBeat: number }[];
+  /** Note area of each bar (after clef/key/time signature), for hiding bars not yet revealed. */
+  bars: { bar: number; sys: number; x0: number; x1: number }[];
   svg: SVGSVGElement;
 }
 
@@ -244,6 +246,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   const els = new Map<number, Element>();
   const anchors: Rendered['anchors'] = [];
   const sysInfo: Rendered['systems'] = [];
+  const barInfo: Rendered['bars'] = [];
   const keySpec = vfKeySpec(ex.key);
   const laneGroups = (list: typeof R, voice: 0 | 1, m0: number, m1: number) =>
     groupsOf(list.filter((x) => x.e.voice === voice && x.e.beat >= m0 - EPS && x.e.beat < m1 - EPS));
@@ -381,6 +384,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       }
       // Bar edges, so the cursor keeps moving through rests and up to the barline.
       anchors.push({ beat: m0, x: startX - 6, sys: si, k: 1 }, { beat: m1, x: x + w - 4, sys: si, k: 0 });
+      barInfo.push({ bar: m, sys: si, x0: startX - 2, x1: x + w - 3 });
       if (m === bars - 1 && reps > 1) repeatMark = { x: x + w - 4, y: si * sysH + 14 };
       x += w;
     });
@@ -426,5 +430,5 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   }
   // Same beat: end of the previous bar first, then the bar start, then notes.
   anchors.sort((a, b) => a.beat - b.beat || (a.k ?? 2) - (b.k ?? 2));
-  return { els, anchors, systems: sysInfo, svg };
+  return { els, anchors, systems: sysInfo, bars: barInfo, svg };
 }

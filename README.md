@@ -26,6 +26,10 @@ Every exercise is 1, 2, 4, 8 or 16 bars long; repetitions are 1×, 2× or 4×. C
 
 Each run repeats short patterns back to back (up to 4×, about 30 seconds per run); exercises that already repeat a figure internally (trills, thumb-under, rotation, independence, slurs, thirds, ricochet) are played once. Each exercise is time-boxed to about 3 minutes in total (Settings → Time per exercise); if it isn't mastered by then it comes back tomorrow. The score shows one pass with repeat signs. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
 
+## Sight-reading
+
+A new tune every run, never repeated. Before Start only the clefs and key signature are visible; during the count-in the first bar appears, and each next bar appears while the one before is being played. Stages: right hand only, C major, steps, whole/half/quarter notes inside the staff at ~50 BPM → left hand → the whole staff, skips, one more sharp or flat per stage, eighths → ledger lines, leaps, 8 bars → both hands. Reading speed is capped per stage. Listen and Try it show everything, but Start always deals a fresh tune.
+
 ## Players and starting levels
 
 Several players can share one device; each has their own levels, exercises, runs and practice settings (MIDI, latency, sound and theme are per device). The top bar shows the current player (a dropdown once there are several) and a **+** to add one. Players can be renamed and deleted (type "delete" to confirm) in Settings → Players. The export contains every player.

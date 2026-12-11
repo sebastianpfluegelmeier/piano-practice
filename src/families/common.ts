@@ -13,7 +13,7 @@ export type Built = Omit<Exercise, 'difficulty' | 'structural' | 'seed' | 'bpm' 
 export interface Family<P = any> {
   id: FamilyId;
   name: string;
-  category: 'Technique' | 'Harmony' | 'Rhythm' | 'Coordination';
+  category: 'Technique' | 'Harmony' | 'Rhythm' | 'Coordination' | 'Reading';
   blurb: string;
   sample(ctx: Ctx): P;
   structural(p: P): number;
