@@ -1,3 +1,491 @@
 [
-  {"id": "burgmuller-100-01", "file": "BurgmullerJFF/O100/25EF-01/25EF-01.ly", "title": "La Candeur (Frankness)", "composer": "Friedrich Burgmüller", "opus": "Op. 100 No. 1", "grade": 2.6, "tempo": 112}
+ {
+  "id": "amb-anh114",
+  "file": "BachJS/BWVAnh114/anna-magdalena-04/anna-magdalena-04.ly",
+  "title": "Minuet in G major",
+  "composer": "Christian Petzold",
+  "opus": "BWV Anh. 114 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.2,
+  "tempo": 116
+ },
+ {
+  "id": "amb-anh115",
+  "file": "BachJS/BWVAnh115/anna-magdalena-05/anna-magdalena-05.ly",
+  "title": "Minuet in G minor",
+  "composer": "Christian Petzold",
+  "opus": "BWV Anh. 115 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.4,
+  "tempo": 112
+ },
+ {
+  "id": "amb-anh113",
+  "file": "BachJS/BWVAnh113/anna-magdalena-03/anna-magdalena-03.ly",
+  "title": "Minuet in F major",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 113 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.4,
+  "tempo": 112
+ },
+ {
+  "id": "amb-anh116",
+  "file": "BachJS/BWVAnh116/anna-magdalena-07/anna-magdalena-07.ly",
+  "title": "Minuet in G major",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 116 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.5,
+  "tempo": 116
+ },
+ {
+  "id": "amb-anh120",
+  "file": "BachJS/BWVAnh120/BWV-120/BWV-120.ly",
+  "title": "Minuet in A minor",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 120 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.4,
+  "tempo": 108
+ },
+ {
+  "id": "amb-anh121",
+  "file": "BachJS/BWVAnh121/BWV-121/BWV-121.ly",
+  "title": "Minuet in C minor",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 121 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.6,
+  "tempo": 108
+ },
+ {
+  "id": "amb-anh118",
+  "file": "BachJS/BWVAnh118/BWV-118/BWV-118.ly",
+  "title": "Minuet in B♭ major",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 118 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.6,
+  "tempo": 112
+ },
+ {
+  "id": "amb-anh117b",
+  "file": "BachJS/BWVAnh117b/BWV-117b/BWV-117b.ly",
+  "title": "Polonaise in F major",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 117b (Notebook for Anna Magdalena Bach)",
+  "grade": 2.6,
+  "tempo": 92
+ },
+ {
+  "id": "amb-anh119",
+  "file": "BachJS/BWVAnh119/BWV-119/BWV-119.ly",
+  "title": "Polonaise in G minor",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 119 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.7,
+  "tempo": 92
+ },
+ {
+  "id": "amb-anh128",
+  "file": "BachJS/BWVAnh128/BWV-128/BWV-128.ly",
+  "title": "Polonaise in D minor",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 128 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.9,
+  "tempo": 88
+ },
+ {
+  "id": "amb-anh126",
+  "file": "BachJS/BWVAnh126/anna-magdalena-22/anna-magdalena-22.ly",
+  "title": "Musette in D major",
+  "composer": "Anonymous",
+  "opus": "BWV Anh. 126 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.8,
+  "tempo": 104
+ },
+ {
+  "id": "amb-anh127",
+  "file": "BachJS/BWVAnh127/BWV-127/BWV-127.ly",
+  "title": "March in E♭ major",
+  "composer": "Carl Philipp Emanuel Bach",
+  "opus": "BWV Anh. 127 (Notebook for Anna Magdalena Bach)",
+  "grade": 3.0,
+  "tempo": 112
+ },
+ {
+  "id": "amb-bwv515",
+  "file": "BachJS/BWV515/anna-magdalena-20a/anna-magdalena-20a.ly",
+  "title": "Aria “So oft ich meine Tobackspfeife”",
+  "composer": "Johann Sebastian Bach",
+  "opus": "BWV 515 (Notebook for Anna Magdalena Bach)",
+  "grade": 2.4,
+  "tempo": 80
+ },
+ {
+  "id": "burgmuller-100-01",
+  "file": "BurgmullerJFF/O100/25EF-01/25EF-01.ly",
+  "title": "La Candeur (Frankness)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 1",
+  "grade": 2.6,
+  "tempo": 112
+ },
+ {
+  "id": "burgmuller-100-02",
+  "file": "BurgmullerJFF/O100/25EF-02/25EF-02.ly",
+  "title": "L’Arabesque",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 2",
+  "grade": 3.0,
+  "tempo": 144
+ },
+ {
+  "id": "burgmuller-100-03",
+  "file": "BurgmullerJFF/O100/25EF-03/25EF-03.ly",
+  "title": "La Pastorale",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 3",
+  "grade": 2.8,
+  "tempo": 90
+ },
+ {
+  "id": "burgmuller-100-04",
+  "file": "BurgmullerJFF/O100/25EF-04/25EF-04.ly",
+  "title": "La Petite Réunion (The Little Party)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 4",
+  "grade": 2.9,
+  "tempo": 132
+ },
+ {
+  "id": "burgmuller-100-05",
+  "file": "BurgmullerJFF/O100/25EF-05/25EF-05.ly",
+  "title": "Innocence",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 5",
+  "grade": 2.8,
+  "tempo": 126
+ },
+ {
+  "id": "burgmuller-100-06",
+  "file": "BurgmullerJFF/O100/25EF-06/25EF-06.ly",
+  "title": "Progrès (Progress)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 6",
+  "grade": 3.0,
+  "tempo": 132
+ },
+ {
+  "id": "burgmuller-100-07",
+  "file": "BurgmullerJFF/O100/25EF-07/25EF-07.ly",
+  "title": "Le Courant limpide (The Clear Stream)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 7",
+  "grade": 3.2,
+  "tempo": 132
+ },
+ {
+  "id": "burgmuller-100-08",
+  "file": "BurgmullerJFF/O100/25EF-08/25EF-08.ly",
+  "title": "La Gracieuse (Grace)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 8",
+  "grade": 3.1,
+  "tempo": 96
+ },
+ {
+  "id": "burgmuller-100-09",
+  "file": "BurgmullerJFF/O100/25EF-09/25EF-09.ly",
+  "title": "La Chasse (The Hunt)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 9",
+  "grade": 3.4,
+  "tempo": 160
+ },
+ {
+  "id": "burgmuller-100-10",
+  "file": "BurgmullerJFF/O100/25EF-10/25EF-10.ly",
+  "title": "Tendre Fleur (Tender Flower)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 10",
+  "grade": 3.1,
+  "tempo": 100
+ },
+ {
+  "id": "burgmuller-100-11",
+  "file": "BurgmullerJFF/O100/25EF-11/25EF-11.ly",
+  "title": "La Bergeronnette (The Wagtail)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 11",
+  "grade": 3.4,
+  "tempo": 126
+ },
+ {
+  "id": "burgmuller-100-12",
+  "file": "BurgmullerJFF/O100/25EF-12/25EF-12.ly",
+  "title": "L’Adieu (Farewell)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 12",
+  "grade": 3.4,
+  "tempo": 96
+ },
+ {
+  "id": "burgmuller-100-13",
+  "file": "BurgmullerJFF/O100/25EF-13/25EF-13.ly",
+  "title": "Consolation",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 13",
+  "grade": 3.0,
+  "tempo": 84
+ },
+ {
+  "id": "burgmuller-100-14",
+  "file": "BurgmullerJFF/O100/25EF-14/25EF-14.ly",
+  "title": "La Styrienne",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 14",
+  "grade": 3.3,
+  "tempo": 132
+ },
+ {
+  "id": "burgmuller-100-15",
+  "file": "BurgmullerJFF/O100/25EF-15/25EF-15.ly",
+  "title": "Ballade",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 15",
+  "grade": 3.6,
+  "tempo": 100
+ },
+ {
+  "id": "burgmuller-100-16",
+  "file": "BurgmullerJFF/O100/25EF-16/25EF-16.ly",
+  "title": "Douce Plainte (Tender Complaint)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 16",
+  "grade": 3.2,
+  "tempo": 88
+ },
+ {
+  "id": "burgmuller-100-17",
+  "file": "BurgmullerJFF/O100/25EF-17/25EF-17.ly",
+  "title": "La Babillarde (The Chatterbox)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 17",
+  "grade": 3.6,
+  "tempo": 104
+ },
+ {
+  "id": "burgmuller-100-18",
+  "file": "BurgmullerJFF/O100/25EF-18/25EF-18.ly",
+  "title": "Inquiétude (Restlessness)",
+  "composer": "Friedrich Burgmüller",
+  "opus": "Op. 100 No. 18",
+  "grade": 3.5,
+  "tempo": 126
+ },
+ {
+  "id": "czerny-821-001",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_001/Czerny_Op_821_No_001.ly",
+  "title": "Eight-Measure Exercise No. 1",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 1",
+  "grade": 3.5,
+  "tempo": 108
+ },
+ {
+  "id": "czerny-821-002",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_002/Czerny_Op_821_No_002.ly",
+  "title": "Eight-Measure Exercise No. 2",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 2",
+  "grade": 3.3,
+  "tempo": 126
+ },
+ {
+  "id": "czerny-821-003",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_003/Czerny_Op_821_No_003.ly",
+  "title": "Eight-Measure Exercise No. 3",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 3",
+  "grade": 3.6,
+  "tempo": 100
+ },
+ {
+  "id": "czerny-821-004",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_004/Czerny_Op_821_No_004.ly",
+  "title": "Eight-Measure Exercise No. 4",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 4",
+  "grade": 3.4,
+  "tempo": 120
+ },
+ {
+  "id": "czerny-821-005",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_005/Czerny_Op_821_No_005.ly",
+  "title": "Eight-Measure Exercise No. 5",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 5",
+  "grade": 3.5,
+  "tempo": 120
+ },
+ {
+  "id": "czerny-821-006",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_006/Czerny_Op_821_No_006.ly",
+  "title": "Eight-Measure Exercise No. 6",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 6",
+  "grade": 3.6,
+  "tempo": 116
+ },
+ {
+  "id": "czerny-821-007",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_007/Czerny_Op_821_No_007.ly",
+  "title": "Eight-Measure Exercise No. 7",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 7",
+  "grade": 3.4,
+  "tempo": 104
+ },
+ {
+  "id": "czerny-821-008",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_008/Czerny_Op_821_No_008.ly",
+  "title": "Eight-Measure Exercise No. 8",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 8",
+  "grade": 3.5,
+  "tempo": 104
+ },
+ {
+  "id": "czerny-821-009",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_009/Czerny_Op_821_No_009.ly",
+  "title": "Eight-Measure Exercise No. 9",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 9",
+  "grade": 3.6,
+  "tempo": 112
+ },
+ {
+  "id": "czerny-821-010",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_010/Czerny_Op_821_No_010.ly",
+  "title": "Eight-Measure Exercise No. 10",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 10",
+  "grade": 3.4,
+  "tempo": 108
+ },
+ {
+  "id": "czerny-821-011",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_011/Czerny_Op_821_No_011.ly",
+  "title": "Eight-Measure Exercise No. 11",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 11",
+  "grade": 3.9,
+  "tempo": 96
+ },
+ {
+  "id": "czerny-821-012",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_012/Czerny_Op_821_No_012.ly",
+  "title": "Eight-Measure Exercise No. 12",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 12",
+  "grade": 3.6,
+  "tempo": 100
+ },
+ {
+  "id": "czerny-821-013",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_013/Czerny_Op_821_No_013.ly",
+  "title": "Eight-Measure Exercise No. 13",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 13",
+  "grade": 3.6,
+  "tempo": 100
+ },
+ {
+  "id": "czerny-821-015",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_015/Czerny_Op_821_No_015.ly",
+  "title": "Eight-Measure Exercise No. 15",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 15",
+  "grade": 3.5,
+  "tempo": 112
+ },
+ {
+  "id": "czerny-821-016",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_016/Czerny_Op_821_No_016.ly",
+  "title": "Eight-Measure Exercise No. 16",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 16",
+  "grade": 3.6,
+  "tempo": 108
+ },
+ {
+  "id": "czerny-821-017",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_017/Czerny_Op_821_No_017.ly",
+  "title": "Eight-Measure Exercise No. 17",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 17",
+  "grade": 3.6,
+  "tempo": 104
+ },
+ {
+  "id": "czerny-821-018",
+  "file": "CzernyC/Op_821/Czerny_Op_821_No_018/Czerny_Op_821_No_018.ly",
+  "title": "Eight-Measure Exercise No. 18",
+  "composer": "Carl Czerny",
+  "opus": "Op. 821 No. 18",
+  "grade": 3.4,
+  "tempo": 90
+ },
+ {
+  "id": "beethoven-woo82",
+  "file": "BeethovenLv/WoO82/menuett_WoO82/menuett_WoO82.ly",
+  "title": "Minuet in E♭ major",
+  "composer": "Ludwig van Beethoven",
+  "opus": "WoO 82",
+  "grade": 3.4,
+  "tempo": 116
+ },
+ {
+  "id": "clementi-36-1-i",
+  "file": "ClementiM/O36/sonatina-1/sonatina-1.ly",
+  "title": "Sonatina in C major, I. Allegro",
+  "composer": "Muzio Clementi",
+  "opus": "Op. 36 No. 1",
+  "grade": 3.1,
+  "tempo": 132,
+  "movement": 1
+ },
+ {
+  "id": "clementi-36-1-ii",
+  "file": "ClementiM/O36/sonatina-1/sonatina-1.ly",
+  "title": "Sonatina in C major, II. Andante",
+  "composer": "Muzio Clementi",
+  "opus": "Op. 36 No. 1",
+  "grade": 3.0,
+  "tempo": 72,
+  "movement": 2
+ },
+ {
+  "id": "clementi-36-1-iii",
+  "file": "ClementiM/O36/sonatina-1/sonatina-1.ly",
+  "title": "Sonatina in C major, III. Vivace",
+  "composer": "Muzio Clementi",
+  "opus": "Op. 36 No. 1",
+  "grade": 3.3,
+  "tempo": 144,
+  "movement": 3
+ },
+ {
+  "id": "haydn-xvi28-ii",
+  "file": "HaydnFJ/HOB-XVI-28/hob-xvi-28-ii-menuetto/hob-xvi-28-ii-menuetto.ly",
+  "title": "Sonata in E♭ major, II. Menuetto",
+  "composer": "Joseph Haydn",
+  "opus": "Hob. XVI:28",
+  "grade": 3.7,
+  "tempo": 120
+ },
+ {
+  "id": "haydn-xvi28-iii",
+  "file": "HaydnFJ/HOB-XVI-28/hob-xvi-28-iii-presto/hob-xvi-28-iii-presto.ly",
+  "title": "Sonata in E♭ major, III. Presto",
+  "composer": "Joseph Haydn",
+  "opus": "Hob. XVI:28",
+  "grade": 4.2,
+  "tempo": 152
+ }
 ]

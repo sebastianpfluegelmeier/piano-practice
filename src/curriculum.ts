@@ -30,6 +30,8 @@ export const STAY_SCORE = 70;
 /** Rough runs in a row before the tempo goes down. */
 export const ROUGH_TO_SLOW = 2;
 export const START_TEMPO = 0.9;
+/** Pieces start lower: the first runs of a new section are partly sight-reading. */
+export const PIECE_START_TEMPO = 0.7;
 /** Default time box for one exercise (all its runs together), in seconds. */
 export const ITEM_SECONDS = 180;
 /** Most difficulty tempo may contribute (≈ 1.4× the family's reference speed). */
@@ -452,7 +454,8 @@ function newPieceItem(lib: Library, skill: SkillState, rng: Rng, seed: number): 
     subtitle: ex.subtitle,
     keyId: keyId(ex.key),
     targetBpm: ex.bpm,
-    bpm: Math.max(fam.tempo.min, Math.round((ex.bpm * START_TEMPO) / 2) * 2),
+    // New music is read, not drilled: start well below the target and let tempo-up close the gap.
+    bpm: Math.max(fam.tempo.min, Math.round((ex.bpm * PIECE_START_TEMPO) / 2) * 2),
     difficulty: ex.difficulty,
     status: 'learning',
     streak: 0,

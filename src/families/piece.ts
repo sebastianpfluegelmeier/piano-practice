@@ -44,6 +44,7 @@ export const piece: Family<PieceP> = {
       key: keyOfPiece(pc),
       beatsPerBar: bpb,
       meter,
+      timeSig: pc.ts[1] === 2 ? (pc.ts[0] === 2 ? 'C|' : `${pc.ts[0]}/2`) : undefined,
       clefs,
       barClefs,
       exact: true,

@@ -39,7 +39,9 @@ All in five-finger positions with fingering. Exercise types that were already pr
 
 ## Pieces
 
-Real teaching pieces (public domain, engraved by the [Mutopia Project](https://www.mutopiaproject.org)), learned section by section (8 bars, 4 in short pieces), then as a whole piece. A new piece is chosen near the player's level; practice starts below the marked tempo and works up to it. Credits (source, typesetter, licence) are shown in each piece's guide. Clef changes and pickups are kept.
+Real teaching pieces (public domain, engraved by the [Mutopia Project](https://www.mutopiaproject.org)), learned section by section (8 bars, 4 in short pieces), then as a whole piece. A new piece is chosen near the player's level; practice starts below the marked tempo and works up to it. Credits (source, typesetter, licence) are shown in each piece's guide. Clef changes, pickups, ties, triplets, fingerings and two-voice passages are kept.
+
+Repertoire (52 pieces): the Notebook for Anna Magdalena Bach (minuets, marches, polonaises, musettes), Burgmüller Op. 100 (17 of the 18 Études), Czerny Op. 821 (Eight-Measure Exercises 1–13, 15–18), Clementi Sonatina Op. 36 No. 1 (all three movements), Haydn Sonata Hob. XVI:28 (II and III). Left out because the converter can't represent them faithfully yet: Burgmüller No. 7 and Beethoven WoO 82 (triplets that don't fill a whole beat), Czerny No. 14 (tuplets of 10), Czerny No. 19 (score didn't extract), Bartók (quintuplets).
 
 Data: `src/data/pieces.json`, made with `tools/pieces/` (LilyPond prints every engraved note through `listener.ly`, `convert.py` turns that into the app's format; `catalogue.json` sets grade and tempo per piece).
 

@@ -59,6 +59,8 @@ export interface Exercise {
   beatsPerBar: number;
   /** Eighth-note meters (5/8, 7/8, …): groups of 2 and 3 eighths; beatsPerBar = num / 2. */
   meter?: { num: number; groups: number[] };
+  /** Printed time signature when it differs from the counting (2/2 → counted in quarters). */
+  timeSig?: string;
   /** Clef per hand when it differs from the usual (right hand treble, left hand bass). */
   clefs?: Partial<Record<Hand, 'treble' | 'bass'>>;
   /** Clef per bar and hand (real pieces with clef changes); overrides `clefs`. */

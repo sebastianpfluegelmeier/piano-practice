@@ -105,6 +105,14 @@ function buildVoice(
   const stem = voice === 1 ? -1 : 1;
   const pad = (from: number, to: number) => {
     if (to - from <= EPS) return;
+    if (fill === 'rest' && Math.abs(from - m0) < EPS && Math.abs(to - m1) < EPS && !multi) {
+      // A whole empty bar gets the whole-bar rest, centred, in any meter.
+      const n = new StaveNote({ keys: [clef === 'treble' ? 'd/5' : 'f/3'], duration: 'wr', clef, alignCenter: true });
+      const q = Math.round((m1 - m0) * 8);
+      if (q !== 32) n.applyTickMultiplier(q, 32);
+      notes.push(n);
+      return;
+    }
     for (const [d, dots] of splitAt(from - m0, to - from)) {
       const n = fill === 'ghost' ? new GhostNote({ duration: d, dots }) : new StaveNote({ keys: [restKey], duration: d + 'r', dots, clef });
       if (dots && n instanceof StaveNote) Dot.buildAndAttach([n], { all: true });
@@ -186,6 +194,17 @@ function buildVoice(
 
 const diatonic = (e: NoteEvent) => e.pitch.octave * 7 + e.pitch.letter;
 
+/** Key indexes that connect two (chord) notes by a tie: only keys sounding in both. */
+function tieIndexes(a: StaveNote, c: StaveNote): [number[], number[]] {
+  const ak = a.getKeys(), ck = c.getKeys();
+  const fi: number[] = [], li: number[] = [];
+  ak.forEach((k, i) => {
+    const j = ck.indexOf(k);
+    if (j >= 0) { fi.push(i); li.push(j); }
+  });
+  return [fi, li];
+}
+
 export function renderScore(container: HTMLElement, full: Exercise, width: number, opts: { fingers?: boolean } = {}): Rendered {
   meterMode = !!full.meter;
   showFingers = opts.fingers ?? true;
@@ -213,7 +232,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   // Vertical room for ledger lines.
   const led = (n: number) => Math.max(0, Math.ceil(n / 2)) * 10;
   const topLed = R.length ? led(Math.max(...R.map((x) => diatonic(x.e))) - 38) : L.length ? led(Math.max(...L.map((x) => diatonic(x.e))) - 26) : 0;
-  const topPad = 40 + topLed + (ex.labels ? 16 : 0);
+  const topPad = 40 + topLed + (ex.labels ? 16 : 0) + (ex.events.some((e) => e.finger && e.hand === (R.length ? "R" : "L")) ? 12 : 0);
   const midGap = 76 + (R.length ? led(30 - Math.min(...R.map((x) => diatonic(x.e)))) : 0) + (L.length ? led(Math.max(...L.map((x) => diatonic(x.e))) - 26) : 0);
   const botLed = L.length ? led(18 - Math.min(...L.map((x) => diatonic(x.e)))) : R.length ? led(30 - Math.min(...R.map((x) => diatonic(x.e)))) : 0;
   const botPad = 40 + botLed + (ex.labels?.some((l) => l.roman) ? 14 : 0);
@@ -286,7 +305,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         if (mi > 0 && m > 0 && clefAt(h, m - 1) !== clef) st.addClef(clef, 'small');
         if (mi === 0) {
           st.addClef(clef).addKeySignature(keySpec);
-          if (si === 0) st.addTimeSignature(ex.meter ? `${ex.meter.num}/8` : `${bpb}/4`);
+          if (si === 0) st.addTimeSignature(ex.timeSig ?? (ex.meter ? `${ex.meter.num}/8` : `${bpb}/4`));
         }
         if (m === bars - 1) st.setEndBarType(reps > 1 ? BarlineType.REPEAT_END : BarlineType.END);
         if (m === 0 && reps > 1) st.setBegBarType(BarlineType.REPEAT_BEGIN);
@@ -364,17 +383,22 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
               : Math.min(Math.min(...heads) - 10, Math.min(...tips) - 8, ps.st.getYForLine(0) - 8);
             tupletNums.push({ x: (Math.min(...xs) + Math.max(...xs)) / 2 + 5, y: yy, text: (t as Tuplet & { _label?: string })._label ?? '3' });
           }
-          b.ties.forEach(([a, c]) => new StaveTie({ firstNote: a, lastNote: c, firstIndexes: a.getKeys().map((_, i) => i), lastIndexes: c.getKeys().map((_, i) => i) }).setContext(ctx).draw());
+          b.ties.forEach(([a, c]) => {
+            const [fi, li] = tieIndexes(a, c);
+            if (fi.length) new StaveTie({ firstNote: a, lastNote: c, firstIndexes: fi, lastIndexes: li }).setContext(ctx).draw();
+          });
           // Ties across the barline from the previous bar of this lane.
           const laneKey = `${ps.hand}${bi}`;
           const prev = laneEnds.get(laneKey);
           if (b.tiedIn && prev) {
-            const idx = b.tiedIn.getKeys().map((_, i) => i);
-            if (prev.sys === si) {
-              new StaveTie({ firstNote: prev.note, lastNote: b.tiedIn, firstIndexes: idx, lastIndexes: idx }).setContext(ctx).draw();
+            const [fIdx, lIdx] = tieIndexes(prev.note, b.tiedIn);
+            if (!fIdx.length) {
+              // nothing shares a pitch: no tie
+            } else if (prev.sys === si) {
+              new StaveTie({ firstNote: prev.note, lastNote: b.tiedIn, firstIndexes: fIdx, lastIndexes: lIdx }).setContext(ctx).draw();
             } else {
-              new StaveTie({ firstNote: prev.note, firstIndexes: idx, lastIndexes: idx }).setContext(ctx).draw();
-              new StaveTie({ lastNote: b.tiedIn, firstIndexes: idx, lastIndexes: idx }).setContext(ctx).draw();
+              new StaveTie({ firstNote: prev.note, firstIndexes: fIdx, lastIndexes: fIdx }).setContext(ctx).draw();
+              new StaveTie({ lastNote: b.tiedIn, firstIndexes: lIdx, lastIndexes: lIdx }).setContext(ctx).draw();
             }
           }
           if (b.lastNote) laneEnds.set(laneKey, { note: b.lastNote, sys: si });

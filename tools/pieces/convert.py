@@ -11,7 +11,9 @@ from fractions import Fraction as F
 
 MAJOR_BY_SHARPS = {0: (0, 0), 1: (4, 0), 2: (1, 0), 3: (5, 0), 4: (2, 0), 5: (6, 0), 6: (3, 1), 7: (0, 1),
                    -1: (3, 0), -2: (6, -1), -3: (2, -1), -4: (5, -1), -5: (1, -1), -6: (4, -1), -7: (0, -1)}
-TICKS = 48  # per quarter note
+TICKS = 480  # per quarter note (divisible by 3 and 32)
+# Tuplet codes in the data: triplets spanning 1, 1/2 or 1/4 quarter.
+TUPLET_SPANS = {1: F(1), 2: F(1, 2), 3: F(1, 4)}
 
 
 def header(ly_text, field):
@@ -63,6 +65,11 @@ def convert(entry, notes_path, ly_path):
     for n in notes:
         if n['staff'] not in staves:
             staves.append(n['staff'])
+    # Files with several movements: one pair of staves per movement.
+    mv = entry.get('movement', 1)
+    if len(staves) >= 2 * mv and len(staves) % 2 == 0:
+        staves = staves[2 * (mv - 1): 2 * mv]
+        notes = [n for n in notes if n['staff'] in staves]
     if len(staves) != 2:
         raise ValueError(f'{len(staves)} staves')
     tss = {n['ts'] for n in notes}
@@ -71,16 +78,34 @@ def convert(entry, notes_path, ly_path):
     num, den = map(int, notes[0]['ts'].split('/'))
     bar_q = F(num * 4, den)  # quarters per bar
     first_bar = min(n['bar'] for n in notes)
-    voices = {}
     out = []
     for n in notes:
         hand = 'R' if n['staff'] == staves[0] else 'L'
-        vs = voices.setdefault(hand, [])
-        if n['voice'] not in vs:
-            vs.append(n['voice'])
         beat = (n['bar'] - first_bar) * bar_q + n['mp'] * 4
-        out.append(dict(h=hand, v=min(1, vs.index(n['voice'])), letter=n['letter'], acc=int(n['alt'] * 2), oct=n['oct'] + 4,
+        out.append(dict(h=hand, v=0, letter=n['letter'], acc=int(n['alt'] * 2), oct=n['oct'] + 4,
                         beat=beat, dur=n['dur'] * 4, tie=n['tie'], fing=n['fing'], clef='t' if n['clef'] == 'clefs.G' else 'b', tied=False, voice=n['voice']))
+    # A pickup (upbeat) comes out before beat 0: shift by whole bars so it ends bar 0.
+    lowest = min(n['beat'] for n in out)
+    if lowest < 0:
+        shift = -(lowest // bar_q) * bar_q
+        for n in out:
+            n['beat'] += shift
+    # Display lanes, per hand and bar. LilyPond voices (e.g. << { } \\ { } >>, where the main voice falls
+    # silent) go to the upper lane from the highest down, as long as their notes don't overlap in time
+    # with what is already there; voices that do overlap go to the lower lane.
+    by_bar = {}
+    for n in out:
+        by_bar.setdefault((n['h'], int(n['beat'] // bar_q)), {}).setdefault(n['voice'], []).append(n)
+    for vs in by_bar.values():
+        order = sorted(vs, key=lambda v: -sum(m['oct'] * 7 + m['letter'] for m in vs[v]) / len(vs[v]))
+        upper = []
+        for v in order:
+            spans = [(m['beat'], m['beat'] + m['dur']) for m in vs[v]]
+            clash = any(a < d and c < b for a, b in spans for c, d in upper)
+            if not clash:
+                upper += spans
+            for m in vs[v]:
+                m['v'] = 1 if clash else 0
     # Ties: the next note of the same pitch in the same voice starting where this one ends is a continuation.
     by_start = {}
     for i, n in enumerate(out):
@@ -89,9 +114,40 @@ def convert(entry, notes_path, ly_path):
         if n['tie']:
             for j in by_start.get((n['h'], n['voice'], n['letter'], n['acc'], n['oct'], n['beat'] + n['dur']), []):
                 out[j]['tied'] = True
+    # Triplets: notes off the binary grid are grouped per hand/voice into aligned windows of one
+    # beat, half a beat or a quarter beat, which must hold three equally long notes (chords count once).
+    for n in out:
+        n['tup'] = 0
+    off_grid = lambda x: (x * 32).denominator != 1
+    groups = {}
+    for n in out:
+        if off_grid(n['beat']) or off_grid(n['dur']):
+            for code, span in TUPLET_SPANS.items():
+                if n['dur'] == span / 3:
+                    start = (n['beat'] // span) * span
+                    groups.setdefault((n['h'], n['voice'], code, start), []).append(n)
+                    break
+            else:
+                raise ValueError(f'irregular rhythm at beat {n["beat"]} (duration {n["dur"]})')
+    for (h, v, code, start), ns in groups.items():
+        span = TUPLET_SPANS[code]
+        onsets = sorted({x['beat'] for x in ns})
+        if onsets != [start, start + span / 3, start + 2 * span / 3]:
+            raise ValueError(f'incomplete triplet at beat {start}')
+        for x in ns:
+            x['tup'] = code
     k = next((k for k in keys if k['staff'] == staves[0]), None) or {'letter': 0, 'alt': 0, 'sharps': 0}
     maj = MAJOR_BY_SHARPS.get(k['sharps'], (0, 0))
     mode = 'major' if (k['letter'], int(k['alt'] * 2)) == maj else 'minor'
+    tonic = (k['letter'], int(k['alt'] * 2))
+    # Keys given only as a signature: a piece ending on the relative minor's tonic is minor.
+    lh = [n for n in out if n['h'] == 'L']
+    if mode == 'major' and lh:
+        end = max(n['beat'] for n in lh)
+        low = min((n for n in lh if n['beat'] == end), key=lambda n: n['oct'] * 7 + n['letter'])
+        rel = (maj[0] + 5) % 7
+        if low['letter'] == rel:
+            mode, tonic = 'minor', (low['letter'], low['acc'])
     bars = int(max(n['beat'] + n['dur'] for n in out) / bar_q + F(999, 1000))
     for n in out:
         for f in ('beat', 'dur'):
@@ -102,10 +158,10 @@ def convert(entry, notes_path, ly_path):
         'id': entry['id'], 'title': entry.get('title') or header(ly, 'title'), 'composer': entry.get('composer') or header(ly, 'composer'),
         'opus': entry.get('opus') or header(ly, 'opus'), 'typesetter': header(ly, 'maintainer'), 'licence': licence(ly),
         'source': 'Mutopia Project', 'sourceId': header(ly, 'footer'), 'grade': entry['grade'], 'tempo': entry['tempo'],
-        'key': [k['letter'], int(k['alt'] * 2), mode], 'ts': [num, den], 'bars': bars,
-        # [hand, voice, letter, acc, octave, beat, dur (ticks of 1/48 quarter), tied, finger, clef]
+        'key': [tonic[0], tonic[1], mode], 'ts': [num, den], 'bars': bars,
+        # [hand, voice, letter, acc, octave, beat, dur (ticks of 1/480 quarter), tied, finger, clef, triplet code]
         'n': [[0 if n['h'] == 'R' else 1, n['v'], n['letter'], n['acc'], n['oct'], int(n['beat'] * TICKS), int(n['dur'] * TICKS),
-               1 if n['tied'] else 0, n['fing'], 0 if n['clef'] == 't' else 1] for n in out],
+               1 if n['tied'] else 0, n['fing'], 0 if n['clef'] == 't' else 1, n['tup']] for n in out],
     }
 
 

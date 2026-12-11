@@ -19,6 +19,7 @@ import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
 import type { Exercise, PlayedNote, RunRecord, FamilyId } from './types';
 import { beatTicks } from './ticks';
+import { PIECES, sectionsOf } from './pieces';
 import { LiveJudge, type LiveVerdict } from './live';
 import { MicRecorder, findOnset, combine as combineCalib, attackLevel, fitLoudness, effectiveVelocity, loudnessAt, type LoudnessModel } from './miccalib';
 
@@ -338,7 +339,7 @@ function showExercise() {
   $('#ex-bpm').textContent = String(ex.bpm);
   $('#ex-instr').textContent = ex.instructions;
   const tags = [
-    `${ex.meter ? `${ex.meter.num}/8 (${ex.meter.groups.join('+')})` : `${ex.beatsPerBar}/4`} · ${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar} bar${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar === 1 ? '' : 's'}`,
+    `${ex.timeSig ? `${ex.timeSig === 'C|' ? '2/2' : ex.timeSig}, counted in ${ex.beatsPerBar}` : ex.meter ? `${ex.meter.num}/8 (${ex.meter.groups.join('+')})` : `${ex.beatsPerBar}/4`} · ${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar} bar${(ex.baseBeats ?? ex.totalBeats) / ex.beatsPerBar === 1 ? '' : 's'}`,
     ex.dynamics === 'shape' ? `Dynamics: ${ex.dynamicsText ?? 'shaped'}` : 'Dynamics: even',
   ];
   if ((ex.reps ?? 1) > 1) tags.unshift(`${ex.reps}× in a row`);
@@ -2149,6 +2150,8 @@ void boot();
   next: () => mainAction(),
   midi,
   current: () => cur,
+  /** Test hook: pieces and their sections. */
+  pieces: () => PIECES.map((p) => ({ id: p.id, sections: sectionsOf(p) })),
   /** Test hook: show one specific variant. */
   preview: (f: FamilyId, params: Record<string, unknown>, bpm = 80) => {
     const fam = familyById(f);

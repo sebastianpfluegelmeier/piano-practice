@@ -20,12 +20,14 @@ export interface PieceData {
   key: [number, number, string];
   ts: [number, number];
   bars: number;
-  /** [hand, voice, letter, acc, octave, beat, dur (1/48 quarter), tied, finger, clef(0 treble, 1 bass)] */
+  /** [hand, voice, letter, acc, octave, beat, dur (1/480 quarter), tied, finger, clef(0 treble, 1 bass), triplet code] */
   n: number[][];
 }
 
 export const PIECES: PieceData[] = data as PieceData[];
-const TICKS = 48;
+const TICKS = 480;
+/** Triplet codes in the data → span in quarter beats. */
+const TUPLET_SPAN: Record<number, number> = { 1: 1, 2: 0.5, 3: 0.25 };
 
 export const pieceById = (id: string) => PIECES.find((p) => p.id === id);
 
@@ -53,7 +55,7 @@ export function sectionsOf(p: PieceData): [number, number][] {
 }
 
 export function keyOfPiece(p: PieceData): Key {
-  return { tonic: { letter: p.key[0], acc: p.key[1] / 2, octave: 4 }, mode: p.key[2] === 'minor' ? 'minor' : 'major' };
+  return { tonic: { letter: p.key[0], acc: p.key[1], octave: 4 }, mode: p.key[2] === 'minor' ? 'minor' : 'major' };
 }
 
 /** Events of bars [from, to), starting at beat 0; notes tied in from before the section start fresh. */
@@ -69,12 +71,13 @@ export function sectionEvents(
   const clefVotes: Record<Hand, number> = { R: 0, L: 0 };
   const bars = to - from;
   const barVotes: Record<Hand, number[]> = { R: Array(bars).fill(0), L: Array(bars).fill(0) };
-  for (const [h, v, letter, acc, octave, beatT, durT, tied, finger, clef] of p.n) {
+  const tuplets = new Map<string, { id: number; n: number; span: number }>();
+  for (const [h, v, letter, acc, octave, beatT, durT, tied, finger, clef, tup] of p.n) {
     const beat = beatT / TICKS;
     const dur = durT / TICKS;
     if (beat < b0 - 1e-6 || beat >= b1 - 1e-6) continue;
     const hand: Hand = h === 0 ? 'R' : 'L';
-    const pitch: Pitch = { letter, acc: acc / 2, octave };
+    const pitch: Pitch = { letter, acc, octave };
     clefVotes[hand] += hand === 'R' ? (clef === 1 ? 1 : -1) : clef === 0 ? 1 : -1;
     barVotes[hand][Math.min(bars - 1, Math.floor((beat - b0) / bpb + 1e-9))] += clef === 0 ? 1 : -1;
     events.push({
@@ -86,6 +89,7 @@ export function sectionEvents(
       dur: Math.min(dur, b1 - beat),
       tied: tied === 1 && beat > b0 + 1e-6 ? true : undefined,
       finger: finger || undefined,
+      tuplet: tup ? tupletOf(tuplets, h, v, tup, beat) : undefined,
     });
   }
   // A hand reads the other clef when most of its notes in this section are written that way.
@@ -99,6 +103,16 @@ export function sectionEvents(
     barClefs[h] = barVotes[h].map((v) => (last = v > 0 ? 'treble' : v < 0 ? 'bass' : last));
   }
   return { events, clefs, barClefs };
+}
+
+/** One tuplet object per hand, voice and triplet window (shared by its three notes). */
+function tupletOf(map: Map<string, { id: number; n: number; span: number }>, h: number, v: number, code: number, beat: number) {
+  const span = TUPLET_SPAN[code];
+  const start = Math.floor(beat / span + 1e-6) * span;
+  const key = `${h}:${v}:${code}:${start}`;
+  let t = map.get(key);
+  if (!t) map.set(key, (t = { id: map.size + 1, n: 3, span }));
+  return t;
 }
 
 export const pieceLabel = (p: PieceData) => `${p.composer.split(' ').slice(-1)[0]}${p.opus ? `, ${p.opus}` : ''}`;
