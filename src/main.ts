@@ -444,10 +444,17 @@ function fitScore(ex: Exercise, bw: number, bh: number): { layout: number; scale
     }
     return best;
   };
-  const best = search(false);
+  // Limited by height: lay the bars out wider so the score fills the width at the same note size.
+  const fill = (b: { layout: number; scale: number; tight: boolean }) => {
+    if (b.layout * b.scale >= bw - 2) return b;
+    const layout = Math.round(bw / b.scale);
+    const scale = Math.min(MAX_FIT, bw / layout, bh / scoreHeight(ex, layout, b.tight));
+    return scale >= b.scale - 0.005 ? { layout, scale, tight: b.tight } : b;
+  };
+  const best = fill(search(false));
   if (best.scale >= MIN_FIT) return best;
   // Dense music: pack the notes closer rather than scroll.
-  const packed = search(true);
+  const packed = fill(search(true));
   if (packed.scale >= MIN_FIT) return packed;
   // Too tall even when small: keep a readable size and scroll system by system.
   return { layout: Math.round(bw / 0.85), scale: 0.85, tight: false };

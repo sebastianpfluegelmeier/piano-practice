@@ -205,6 +205,60 @@ function tieIndexes(a: StaveNote, c: StaveNote): [number[], number[]] {
   return [fi, li];
 }
 
+/**
+ * Bars per line. As few lines as fit, but balanced like engraved music: equal lines that follow the
+ * phrase structure when that costs no extra line (8 bars → 4 + 4, 12 → 4 + 4 + 4), otherwise as even
+ * as possible (10 → 4 + 3 + 3). `room` is the line width available for bars.
+ */
+export function lineBreaks(widths: number[], room: number): number[][] {
+  const n = widths.length;
+  if (!n) return [];
+  const sum = (a: number, b: number) => widths.slice(a, b).reduce((x, y) => x + y, 0);
+  const rowsOf = (sizes: number[]) => {
+    const out: number[][] = [];
+    let m = 0;
+    for (const k of sizes) {
+      out.push(Array.from({ length: k }, (_, i) => m + i));
+      m += k;
+    }
+    return out;
+  };
+  const fits = (rows: number[][], slack = 1) => rows.every((r) => sum(r[0], r[r.length - 1] + 1) <= room * slack);
+  const even = (k: number) => rowsOf(Array.from({ length: Math.ceil(n / k) }, (_, i) => Math.min(k, n - i * k)));
+  // Most bars per line with every line fitting.
+  let kmax = 1;
+  for (let k = n; k >= 1; k--) {
+    if (fits(even(k))) {
+      kmax = k;
+      break;
+    }
+  }
+  const lines = Math.ceil(n / kmax);
+  // Equal lines: the largest bar count ≤ kmax that divides the bars, if it needs no extra line.
+  let k = kmax;
+  while (k > 1 && n % k) k--;
+  if (n / k <= lines) return even(k);
+  // Otherwise the same number of lines, as even as possible (longer lines first).
+  const base = Math.floor(n / lines);
+  const balanced = rowsOf(Array.from({ length: lines }, (_, i) => base + (i < n % lines ? 1 : 0)));
+  if (fits(balanced, 1.04)) return balanced;
+  // Uneven bar widths: fall back to filling each line.
+  const out: number[][] = [];
+  let row: number[] = [];
+  let w = 0;
+  widths.forEach((bw, m) => {
+    if (row.length && w + bw > room) {
+      out.push(row);
+      row = [];
+      w = 0;
+    }
+    row.push(m);
+    w += bw;
+  });
+  if (row.length) out.push(row);
+  return out;
+}
+
 /** Layout of a score at a given width: systems (bars per line) and vertical spacing. */
 function plan(full: Exercise, width: number, tight = false) {
   const reps = full.reps ?? 1;
@@ -257,20 +311,7 @@ function plan(full: Exercise, width: number, tight = false) {
   const barWidth = (m: number) => (tight ? Math.max(100, 30 + onsetsIn(m) * 20) : Math.max(120, 30 + onsetsIn(m) * 26));
   const left = 14;
   const usable = width - left - 10;
-  const systems: number[][] = [];
-  let row: number[] = [];
-  let rowW = headW;
-  for (let m = 0; m < bars; m++) {
-    const w = barWidth(m);
-    if (row.length && rowW + w > usable) {
-      systems.push(row);
-      row = [];
-      rowW = headW;
-    }
-    row.push(m);
-    rowW += w;
-  }
-  if (row.length) systems.push(row);
+  const systems = lineBreaks(Array.from({ length: bars }, (_, m) => barWidth(m)), usable - headW);
   // Each system is as tall as its own notes need (like engraved music), stacked top to bottom.
   const inBars = (list: typeof R, ms: number[]) => list.filter((x) => x.e.beat >= ms[0] * bpb - EPS && x.e.beat < (ms[ms.length - 1] + 1) * bpb - EPS);
   let y = 0;
