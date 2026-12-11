@@ -528,7 +528,7 @@ export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, 
   };
   const recent = new Set(recentItems.slice(0, AVOID_RECENT).map(sigOf).filter(Boolean));
   const last = recentItems.length ? sigOf(recentItems[0]) : '';
-  const sigP = (p: any) => signature(buildExercise(fam, p, 60, seed));
+  const sigP = (p: any) => signature(buildExercise(fam, p, 60, seed, { fingers: false }));
   const fresh = (p: any) => !recent.size || !recent.has(sigP(p));
   // Beginner variants are made by basicParams (hard limits); normal ones are gated by stage.
   const adjust = basic ? (p: any) => basicParams(f, p, stageOf(m)) : (p: any) => fitStage(f, p, m);

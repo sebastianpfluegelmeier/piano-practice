@@ -66,12 +66,13 @@ function handRegisters(events: NoteEvent[]): NoteEvent[] {
   return out;
 }
 
-export function buildExercise(f: Family, p: unknown, bpm: number, seed: number): Exercise {
+/** `fingers: false` skips the fingering search (for candidates that are only compared, not shown). */
+export function buildExercise(f: Family, p: unknown, bpm: number, seed: number, opts: { fingers?: boolean } = {}): Exercise {
   const raw = f.build(p, bpm);
   // Pieces keep their written register; generated exercises keep the LH in its zone.
   // Generated exercises: keep the LH in its zone, and give every note a finger (the family's own
   // fingering stays; sight-reading stays unfingered on purpose).
-  const built = raw.exact ? raw : { ...raw, events: f.id === 'reading' ? handRegisters(raw.events) : addFingering(handRegisters(raw.events)) };
+  const built = raw.exact ? raw : { ...raw, events: f.id === 'reading' || opts.fingers === false ? handRegisters(raw.events) : addFingering(handRegisters(raw.events)) };
   const structural = f.structural(p);
   // Safety net: loops are 1, 2, 4, 8 or 16 bars (extra bars are rests).
   const bars = built.totalBeats / built.beatsPerBar;
