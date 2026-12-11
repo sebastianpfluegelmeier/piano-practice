@@ -196,6 +196,38 @@ const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; 
     mistakes: ['Rushing after rests.', 'Making the LH follow the RH rhythm.'],
     practise: ['Tap the rhythm on your lap with the metronome before playing it.'],
   },
+  canon: {
+    what: 'A canon: one hand plays a tune and the other plays the same tune a little later, like a round. Both hands stay in a five-finger position.',
+    how: [
+      '<b>Learn the tune first</b> in the leading hand alone, then in the following hand alone (Try it).',
+      '<b>Together:</b> the leader starts alone; when the follower comes in, keep listening to the leader. The hands play different notes at the same time, but each one is simple.',
+      'Same tune, two hands: the finger numbers are mirrored (right hand thumb on the lowest note, left hand pinky on the lowest note).',
+      'A later entry (half a bar, one beat) makes the hands overlap more, which is harder. At the fifth the follower plays the tune a fifth lower.',
+    ],
+    mistakes: ['The follower copying the leader’s timing instead of the beat.', 'One hand much louder: balance them so both lines are heard.'],
+    practise: ['Sing or hum the tune while playing the follower’s part.', 'Slow the tempo down rather than stopping when the hands get confused.'],
+  },
+  mirror: {
+    what: 'Both hands play one tune together: in parallel (an octave apart) or mirrored in contrary motion, where both hands use the same finger numbers.',
+    how: [
+      '<b>Contrary motion</b> is the natural one for the hands: both thumbs start on the tonic and the same fingers play at the same time, moving outwards and inwards.',
+      '<b>Parallel motion</b> moves both hands in the same direction, but the fingers differ (right thumb, left pinky on the low end), which needs more attention.',
+      'With alternating phrases, look ahead to the phrase change: the left hand switches direction every two bars.',
+    ],
+    mistakes: ['Fingers following the other hand’s finger numbers in parallel motion.', 'Uneven sound between the hands.'],
+    practise: ['Say the finger numbers out loud in contrary motion: they are the same for both hands.'],
+  },
+  modal: {
+    what: 'Folk-like tunes in the old modes over a drone or an ostinato in the left hand, as in Bartók’s Mikrokosmos. Each mode is a major or minor scale with one note changed, and that note gives the colour.',
+    how: [
+      '<b>Dorian</b>: minor with a major sixth. <b>Phrygian</b>: minor with a half step above the tonic. <b>Lydian</b>: major with a raised fourth. <b>Mixolydian</b>: major with a lowered seventh. <b>Aeolian</b>: natural minor.',
+      'The key signature belongs to the parent major scale (D Dorian has no sharps or flats: it uses the C major scale from D).',
+      '<b>Left hand</b>: the drone (tonic and fifth) stays soft and even, the pinky on the low tonic and the thumb on the fifth. The ostinato (tonic, fifth, octave, fifth) uses 5-2-1-2 and never changes.',
+      '<b>Right hand</b>: five-finger position on the notes shown; the melody sings above the drone.',
+    ],
+    mistakes: ['The drone louder than the melody.', 'The ostinato speeding up when the melody gets busy.'],
+    practise: ['Play the left hand alone until it runs by itself, then add the melody.', 'Listen for the mode’s special note against the drone.'],
+  },
   reading: {
     what: 'Sight-reading: a new tune every time, and each bar only appears while you play the one before it. You learn to read ahead and to keep going.',
     how: [

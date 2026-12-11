@@ -26,6 +26,15 @@ Every exercise is 1, 2, 4, 8 or 16 bars long; repetitions are 1×, 2× or 4×. C
 
 Each run repeats short patterns back to back (up to 4×, about 30 seconds per run); exercises that already repeat a figure internally (trills, thumb-under, rotation, independence, slurs, thirds, ricochet) are played once. Each exercise is time-boxed to about 3 minutes in total (Settings → Time per exercise); if it isn't mastered by then it comes back tomorrow. The score shows one pass with repeat signs. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
 
+## Studies (in the spirit of Mikrokosmos)
+
+Generated, original material using the techniques Bartók's Mikrokosmos is built on:
+- **Canon**: one hand imitates the other one bar, half a bar or one beat later, at the octave or the fifth; later the left hand leads.
+- **Mirror**: parallel motion, contrary motion with the same fingers in both hands, or alternating phrases.
+- **Modal melody**: Aeolian and major first, then Dorian and Mixolydian, then Lydian and Phrygian, over a drone, a pulsing drone or an ostinato; the mode's colour note is always in the tune.
+
+All in five-finger positions with fingering. Exercise types that were already practised stay unlocked when new types join the unlock order.
+
 ## Sight-reading
 
 A new tune every run, never repeated. Before Start only the clefs and key signature are visible; during the count-in the first bar appears, and each next bar appears while the one before is being played. Stages: right hand only, C major, steps, whole/half/quarter notes inside the staff at ~50 BPM → left hand → the whole staff, skips, one more sharp or flat per stage, eighths → ledger lines, leaps, 8 bars → both hands. Reading speed is capped per stage. Listen and Try it show everything, but Start always deals a fresh tune.

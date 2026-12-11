@@ -4,7 +4,7 @@ import { Audio } from './audio';
 import { Keyboard } from './keyboard';
 import { renderScore, loadNotationFonts, type Rendered } from './notation';
 import { guideHtml } from './guides';
-import { FAMILIES, familyById, autoReps, withRepeats } from './engine';
+import { FAMILIES, familyById, autoReps, withRepeats, buildExercise } from './engine';
 import type { Family } from './families/common';
 import { scoreRun, MISTAKE_WEIGHT, type ScoreOutput } from './scoring';
 import { noteRun, applyOutcome, ratingOf, emptySkill, type SkillState } from './skill';
@@ -2111,6 +2111,12 @@ void boot();
   next: () => mainAction(),
   midi,
   current: () => cur,
+  /** Test hook: show one specific variant. */
+  preview: (f: FamilyId, params: Record<string, unknown>, bpm = 80) => {
+    const fam = familyById(f);
+    cur = { family: fam, params, ex: buildExercise(fam, params, bpm, 1), rendered: null };
+    showExercise();
+  },
   audio,
   t0: () => t0Perf,
   mode: () => mode,

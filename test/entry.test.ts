@@ -72,7 +72,7 @@ describe('beginner track', () => {
     const it = newItem(lib, skill, 'scale', makeRng(3), 77);
     expect(it.basic).toBeUndefined();
     // Further unlocks follow the normal order.
-    expect(nextUnlock(lib)?.family).toBe('trill');
+    expect(nextUnlock(lib)?.family).toBe('mirror');
     masterFake(lib, 'scale', false, 21);
     expect(unlockedFamilies(lib, false).length).toBe(FAMILIES.length);
     expect(phaseOf(lib)).toBe('advanced');

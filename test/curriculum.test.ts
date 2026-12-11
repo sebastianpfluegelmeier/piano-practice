@@ -128,7 +128,7 @@ describe('curriculum', () => {
     const lib = fresh();
     for (let i = 0; i < 7; i++) lib.items.push({ masteredAt: 1, family: 'scale' } as never);
     expect(unlockedFamilies(lib, false).length).toBe(START_FAMILIES.length + 3);
-    expect(nextUnlock(lib)).toEqual({ family: 'trill', remaining: 1 });
+    expect(nextUnlock(lib)).toEqual({ family: 'mirror', remaining: 1 });
     expect(stageMastered(lib, 'scale')).toBe(14);
     lib.profile = { entry: 'intermediate', challenge: 'relaxed' };
     expect(stageMastered(lib, 'scale')).toBe(7);

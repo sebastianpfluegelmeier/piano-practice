@@ -1,4 +1,5 @@
 import { reading } from './families/reading';
+import { STUDIES } from './families/studies';
 import type { Exercise, FamilyId } from './types';
 import type { Ctx, Family } from './families/common';
 import { TECHNIQUE } from './families/technique';
@@ -6,7 +7,7 @@ import { HARMONY } from './families/harmony';
 import { RHYTHM_FAMILIES } from './families/rhythm';
 import { makeRng } from './rng';
 
-export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES, reading];
+export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES, reading, ...STUDIES];
 
 export function familyById(id: FamilyId): Family {
   const f = FAMILIES.find((x) => x.id === id);

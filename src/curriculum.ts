@@ -3,12 +3,13 @@
 import type { Exercise, FamilyId, RunScores } from './types';
 import { FAMILIES, familyById, generate, retempo, buildExercise } from './engine';
 import { keyId, makeKey, keyAccidentals, type Key } from './theory';
+import { MODE_STAGE, type ModeName } from './families/studies';
 import { keyWeightFn, ratingOf, targetDifficulty, INITIAL_RATING, type SkillState } from './skill';
 import type { Rng } from './rng';
 
 export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm', 'reading'];
 export const UNLOCK_ORDER: FamilyId[] = [
-  'arpeggio', 'progression', 'coordination', 'trill', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
+  'arpeggio', 'progression', 'coordination', 'mirror', 'modal', 'trill', 'canon', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
 ];
 /** Mastered items needed per newly unlocked family. */
 /** Masteries per unlock at the relaxed pace (see CHALLENGES for the others). */
@@ -170,7 +171,10 @@ export function unlockedFamilies(lib: Library, unlockAll: boolean): FamilyId[] {
   const t = track(lib);
   if (isFoundation(lib)) return unlockAll ? [...t.start, ...t.order] : [...t.start, ...t.order.slice(0, t.n)];
   if (unlockAll || entryOf(lib) === 'advanced') return FAMILIES.map((f) => f.id);
-  return [...t.start, ...t.order.slice(0, t.n)];
+  // Types already practised stay unlocked (e.g. when new types are added to the unlock order).
+  const played = FAMILIES.map((f) => f.id).filter((f) => lib.items.some((i) => i.family === f && !i.basic));
+  const list = [...t.start, ...t.order.slice(0, t.n)];
+  return [...list, ...played.filter((f) => !list.includes(f))];
 }
 
 /** How many more masteries until the next family unlocks, and which one. */
@@ -240,6 +244,21 @@ export function fitStage(f: FamilyId, p: any, mastered: number): any {
     const allowed = [2, 3, 4, 6, 8].filter((c) => c <= maxChords(st));
     return { ...p, length: allowed.includes(p.length) ? p.length : allowed[allowed.length - 1 - (p.seed % 2 && allowed.length > 1 ? 1 : 0)] };
   }
+  if (f === 'canon' || f === 'mirror' || f === 'modal') {
+    // Trim to the stage (most random draws would be rejected otherwise); the key stays gated.
+    const modes = (Object.keys(MODE_STAGE) as ModeName[]).filter((m) => MODE_STAGE[m] <= st);
+    const q: any = { ...p, mode: MODE_STAGE[p.mode as ModeName] <= st ? p.mode : modes[p.seed % modes.length], tier: Math.min(p.tier, st < 1 ? 0 : st < 3 ? 1 : 2), bars: st < 1 ? 4 : p.bars };
+    if (f === 'canon') {
+      q.delay = st < 1 ? 4 : st < 3 && p.delay === 1 ? 2 : p.delay;
+      if (st < 2) {
+        q.leader = 'R';
+        q.interval = 'octave';
+      }
+    }
+    if (f === 'mirror' && st < 2 && p.motion === 'alternate') q.motion = p.seed % 2 ? 'parallel' : 'contrary';
+    if (f === 'modal') q.lh = st < 1 ? (p.seed % 2 ? 'drone' : 'pulse') : st < 2 && p.lh === 'ostinato8' ? 'ostinato' : p.lh;
+    return q;
+  }
   if (f === 'reading') {
     // Trim to the stage (most random draws would be rejected otherwise).
     const hands = p.hands === 'both' && st < 3 ? (p.seed % 2 ? 'R' : 'L') : p.hands;
@@ -299,6 +318,14 @@ export function gate(f: FamilyId, p: any, mastered: number): boolean {
       break;
     case 'rhythm':
       if (p.tier > 1 + st || (p.lhPulse && st < 1) || (p.poly !== 'none' && st < 3)) return false;
+      break;
+    case 'canon':
+    case 'mirror':
+    case 'modal':
+      if (MODE_STAGE[p.mode as ModeName] > st || p.tier > (st < 1 ? 0 : st < 3 ? 1 : 2) || (p.bars === 8 && st < 1)) return false;
+      if (f === 'canon' && ((p.delay < 4 && st < 1) || (p.delay === 1 && st < 3) || ((p.leader === 'L' || p.interval === 'fifth') && st < 2))) return false;
+      if (f === 'mirror' && p.motion === 'alternate' && st < 2) return false;
+      if (f === 'modal' && ((p.lh === 'ostinato' && st < 1) || (p.lh === 'ostinato8' && st < 2))) return false;
       break;
     case 'reading':
       // No sharps or flats at first, then one more per stage.
@@ -592,7 +619,7 @@ export function skipItem(item: Item, now = Date.now()) {
 
 // ---------------------------------------------------------------- blocks
 
-const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm', 'Reading'];
+const CATEGORY_ORDER = ['Technique', 'Harmony', 'Rhythm', 'Reading', 'Studies'];
 const catOf = (f: FamilyId) => {
   const c = familyById(f).category;
   return c === 'Coordination' ? 'Rhythm' : c;

@@ -6,7 +6,8 @@ export type FamilyId =
   | 'scale' | 'arpeggio' | 'thumbUnder' | 'thirds' | 'ricochet' | 'octaves'
   | 'trill' | 'rotation' | 'independence' | 'slurs'
   | 'chords' | 'progression' | 'rhythm' | 'coordination'
-  | 'reading';
+  | 'reading'
+  | 'canon' | 'mirror' | 'modal';
 
 export type Articulation = 'legato' | 'staccato' | 'normal';
 
