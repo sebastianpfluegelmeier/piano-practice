@@ -3,7 +3,7 @@
 import type { Exercise, FamilyId, RunScores } from './types';
 import { FAMILIES, familyById, generate, retempo, buildExercise, bpmFor } from './engine';
 import { keyId, makeKey, keyAccidentals, type Key } from './theory';
-import { PIECES, pieceById, sectionsOf, type PieceData } from './pieces';
+import { PIECES, pieceById, sectionsOf, meterOf, type PieceData } from './pieces';
 import { MODE_STAGE, METER_STAGE, type ModeName, type MeterId } from './families/studies';
 import { keyWeightFn, ratingOf, targetDifficulty, INITIAL_RATING, type SkillState } from './skill';
 import type { Rng } from './rng';
@@ -416,31 +416,71 @@ export const AVOID_RECENT = 8;
  * Pieces are learned in order: the next section of the piece in progress, then the whole piece;
  * a new piece is chosen near the player's level. Practice tempo is lowered for pieces above it.
  */
+/**
+ * The player's level for pieces. Before the first piece run there is no rating of its own: start from
+ * the measured levels of the other exercise types (those with a few runs), not from the default.
+ */
+export function pieceLevel(skill: SkillState): number {
+  if ((skill.runs.piece ?? 0) > 0 || skill.ratings.piece !== undefined) return ratingOf(skill, 'piece');
+  const measured = (Object.keys(skill.ratings) as FamilyId[]).filter((f) => f !== 'piece' && (skill.runs[f] ?? 0) >= 5);
+  if (!measured.length) return ratingOf(skill, 'piece');
+  return measured.reduce((sum, f) => sum + ratingOf(skill, f), 0) / measured.length;
+}
+
 function newPieceItem(lib: Library, skill: SkillState, rng: Rng, seed: number): Item {
   const fam = familyById('piece');
+  const level = pieceLevel(skill);
+  if (skill.ratings.piece === undefined) skill.ratings.piece = Math.round(level * 100) / 100;
   const mine = lib.items.filter((i) => i.family === 'piece');
-  const same = (i: Item, id: string, a: number, b: number) => i.params.id === id && i.params.from === a && i.params.to === b;
-  const done = (id: string, a: number, b: number) => mine.some((i) => same(i, id, a, b) && i.masteredAt !== undefined);
-  const pending = (id: string, a: number, b: number) => mine.some((i) => same(i, id, a, b) && i.status === 'learning');
-  const complete = (pc: PieceData) => done(pc.id, 0, pc.bars) || (sectionsOf(pc).length === 1 && done(pc.id, ...sectionsOf(pc)[0]));
-  const nextOf = (pc: PieceData): [number, number] | null => {
+  type Step = { from: number; to: number; hands?: 'R' | 'L' };
+  const same = (i: Item, id: string, st: Step) => i.params.id === id && i.params.from === st.from && i.params.to === st.to && (i.params.hands ?? undefined) === st.hands;
+  const done = (id: string, st: Step) => mine.some((i) => same(i, id, st) && i.masteredAt !== undefined);
+  const pending = (id: string, st: Step) => mine.some((i) => same(i, id, st) && i.status === 'learning');
+  const complete = (pc: PieceData) => done(pc.id, { from: 0, to: pc.bars }) || (sectionsOf(pc).length === 1 && done(pc.id, { from: sectionsOf(pc)[0][0], to: sectionsOf(pc)[0][1] }));
+  const hasHand = (pc: PieceData, h: 0 | 1, a: number, b: number) => {
+    const bpb = meterOf(pc).bpb * 480;
+    return pc.n.some((n) => n[0] === h && n[5] >= a * bpb && n[5] < b * bpb);
+  };
+  // Above the player's level, a section is built up a little at a time (the additive method): bars
+  // 1-2, then 1-4, 1-6, 1-8. Well above it, each new chunk comes first right hand alone, left hand
+  // alone, then the growing passage hands together. Short bars (3/8, 2/4 at speed) grow by 4.
+  const steps = (pc: PieceData, a: number, b: number): Step[] => {
+    const gap = pc.grade - level;
+    if (gap <= 0.2) return [{ from: a, to: b }];
+    const chunk = meterOf(pc).bpb >= 2 ? 2 : 4;
+    const out: Step[] = [];
+    for (let c = a; c < b; c += chunk) {
+      const end = Math.min(b, c + chunk);
+      if (gap > 0.5) {
+        if (hasHand(pc, 0, c, end)) out.push({ from: c, to: end, hands: 'R' });
+        if (hasHand(pc, 1, c, end)) out.push({ from: c, to: end, hands: 'L' });
+      }
+      out.push({ from: a, to: end });
+    }
+    return out;
+  };
+  const nextOf = (pc: PieceData): Step | null => {
     const secs = sectionsOf(pc);
-    const free = secs.find(([a, b]) => !done(pc.id, a, b) && !pending(pc.id, a, b));
-    if (free) return free;
-    if (secs.length > 1 && secs.every(([a, b]) => done(pc.id, a, b)) && !pending(pc.id, 0, pc.bars)) return [0, pc.bars];
+    for (const [a, b] of secs) {
+      const st = steps(pc, a, b).find((x) => !done(pc.id, x));
+      if (st) return pending(pc.id, st) ? null : st;
+    }
+    if (secs.length > 1 && !pending(pc.id, { from: 0, to: pc.bars })) return { from: 0, to: pc.bars };
     return null;
   };
   const target = targetDifficulty(skill, 'piece', rng, pace(lib).stretch);
-  // The piece in progress (most recent first), else a new one near the target.
+  // The piece in progress (most recent first), else a new one close to the player's level (at most a
+  // little above it: hands separately makes up the rest).
   const recent = [...mine].sort((a, b) => b.createdAt - a.createdAt).map((i) => pieceById(String(i.params.id)));
   let pc = recent.find((x): x is PieceData => !!x && !complete(x) && !!nextOf(x));
   if (!pc) {
     const open = PIECES.filter((x) => !complete(x) && nextOf(x));
-    const fits = open.filter((x) => x.grade <= target + 0.6).sort((a, b) => Math.abs(a.grade - target) - Math.abs(b.grade - target));
-    pc = fits.length ? fits[Math.floor(rng() * Math.min(3, fits.length))] : [...(open.length ? open : PIECES)].sort((a, b) => a.grade - b.grade)[0];
+    const fits = open.filter((x) => x.grade <= level + 0.6).sort((a, b) => Math.abs(a.grade - (level + 0.3)) - Math.abs(b.grade - (level + 0.3)));
+    pc = fits.length ? fits[Math.floor(rng() * Math.min(2, fits.length))] : [...(open.length ? open : PIECES)].sort((a, b) => a.grade - b.grade)[0];
   }
-  const [from, to] = nextOf(pc) ?? sectionsOf(pc)[0];
-  const params = { id: pc.id, from, to, seed };
+  const st = nextOf(pc) ?? { from: sectionsOf(pc)[0][0], to: sectionsOf(pc)[0][1] };
+  const { from, to } = st;
+  const params = { id: pc.id, from, to, seed, ...(st.hands ? { hands: st.hands } : {}) };
   const s = fam.structural(params);
   // Slower than marked when the piece is above the player's level; never faster than marked.
   const bpm = Math.max(Math.round(pc.tempo * 0.5), Math.min(pc.tempo, bpmFor(fam, params, Math.min(0, target - s))));

@@ -24,9 +24,9 @@ describe('pieces', () => {
     }
   });
 
-  it('learns a piece in order: section 1, 2, …, then the whole piece', () => {
+  it('at or above the piece’s level: section 1, 2, …, then the whole piece', () => {
     const lib = emptyLibrary('intermediate');
-    const skill = emptySkill();
+    const skill: ReturnType<typeof emptySkill> = { ...emptySkill(), ratings: { piece: 6 } };
     const first = newItem(lib, skill, 'piece', makeRng(1), 100);
     const p = PIECES.find((x) => x.id === first.params.id)!;
     const secs = sectionsOf(p);
@@ -42,6 +42,27 @@ describe('pieces', () => {
       expect(it.targetBpm).toBeLessThanOrEqual(p.tempo);
     }
     expect(seen).toEqual([...secs.map(([a, b]) => `${a}-${b}`), `0-${p.bars}`]);
+  });
+
+  it('below the piece: built up 2 bars at a time, new bars hands separately first', () => {
+    const lib = emptyLibrary('intermediate');
+    // Measured levels around 1.6 and no piece runs yet: the piece level starts there, not at 2.0.
+    const skill: ReturnType<typeof emptySkill> = { ...emptySkill(), ratings: { scale: 1.4, rhythm: 1.3, reading: 1.3, chords: 2.3, arpeggio: 1.8 }, runs: { scale: 60, rhythm: 170, reading: 30, chords: 110, arpeggio: 60 } };
+    const seen: string[] = [];
+    let id = '';
+    for (let k = 0; k < 7; k++) {
+      const it = newItem(lib, skill, 'piece', makeRng(k + 1), 100 + k);
+      id ||= String(it.params.id);
+      expect(it.params.id).toBe(id);
+      seen.push(`${it.params.from}-${it.params.to}${it.params.hands ?? ''}`);
+      it.masteredAt = 1;
+      it.status = 'mastered';
+      lib.items.push(it);
+      expect(exerciseOf(it).events.every((e) => !it.params.hands || e.hand === it.params.hands)).toBe(true);
+    }
+    expect(skill.ratings.piece).toBeCloseTo(1.62, 1);
+    expect(PIECES.find((x) => x.id === id)!.grade).toBeLessThanOrEqual(2.3);
+    expect(seen).toEqual(['0-2R', '0-2L', '0-2', '2-4R', '2-4L', '0-4', '4-6R']);
   });
 });
 
