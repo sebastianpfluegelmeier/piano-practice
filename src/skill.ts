@@ -103,6 +103,6 @@ export function pickFamily(s: SkillState, enabled: FamilyId[], rng: Rng, now = D
   return pool[pool.length - 1].id;
 }
 
-export function targetDifficulty(s: SkillState, f: FamilyId, rng: Rng): number {
-  return ratingOf(s, f) + STRETCH + (rng() - 0.5) * 0.6;
+export function targetDifficulty(s: SkillState, f: FamilyId, rng: Rng, stretch = STRETCH): number {
+  return ratingOf(s, f) + stretch + (rng() - 0.5) * 0.6;
 }

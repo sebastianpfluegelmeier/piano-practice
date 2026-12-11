@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   emptyLibrary, planBlock, currentItem, advance, applyRun, exerciseOf, unlockedFamilies, nextUnlock,
-  gate, allowedKeys, START_FAMILIES, BLOCK_SIZE, MAX_ATTEMPTS, type Library,
+  gate, allowedKeys, stageMastered, START_FAMILIES, BLOCK_SIZE, MAX_ATTEMPTS, type Library,
 } from '../src/curriculum';
 import { emptySkill } from '../src/skill';
 import { makeRng } from '../src/rng';
@@ -116,11 +116,22 @@ describe('curriculum', () => {
     expect(item.bpm).toBeGreaterThan(bpm0);
   });
 
-  it('unlocks one family per three masteries', () => {
+  it('unlocks one family per three masteries (relaxed)', () => {
     const lib = fresh();
+    lib.profile = { entry: 'intermediate', challenge: 'relaxed' };
     for (let i = 0; i < 7; i++) lib.items.push({ masteredAt: 1 } as never);
     expect(unlockedFamilies(lib, false).length).toBe(START_FAMILIES.length + 2);
     expect(nextUnlock(lib)).toEqual({ family: 'coordination', remaining: 2 });
+  });
+
+  it('challenging (default) unlocks every two masteries and moves a stage per mastery', () => {
+    const lib = fresh();
+    for (let i = 0; i < 7; i++) lib.items.push({ masteredAt: 1, family: 'scale' } as never);
+    expect(unlockedFamilies(lib, false).length).toBe(START_FAMILIES.length + 3);
+    expect(nextUnlock(lib)).toEqual({ family: 'trill', remaining: 1 });
+    expect(stageMastered(lib, 'scale')).toBe(14);
+    lib.profile = { entry: 'intermediate', challenge: 'relaxed' };
+    expect(stageMastered(lib, 'scale')).toBe(7);
   });
 
   it('gates variants by stage', () => {

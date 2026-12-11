@@ -40,6 +40,8 @@ A new player picks where to start. These are starting points on one path, not se
 
 - **Keep going:** at the start of a run's last bar the app scores what has been played so far. At 75+ (and if the exercise is not finished by this run) a badge says "Continuing", and the next run starts right after this one, without a count-in and at the tempo this run leads to. Up to 3 runs in a row; the result shows all of them and their average. Messing up the last bar does not stop it. Stop keeps the runs already played; stopping to play ends the chain after about two beats. Can be turned off in Settings.
 
+- **Challenge** (Settings → Practice, per player): Relaxed (the original pace: target +0.3 above the level, a stage per 2 masteries, a new type per 3), **Challenging** (default: +0.7, a stage per mastery, a type per 2, levels move 1.4× faster) or Tough (+1.1, 1.5 stages per mastery, a type per mastery, 1.8×).
+
 ## Timing and latency
 
 - **Latency calibration with the microphone** (Settings → Calibrate with microphone): the iPad records its own metronome clicks (output + microphone delay), then a few piano notes together with their MIDI timestamps (microphone delay − MIDI delay). The difference is the latency, and the microphone's own delay cancels out, so how precisely you play doesn't matter. Needs the iPad speaker and the piano's speakers (no headphones). The tap calibration is still there as a fallback.

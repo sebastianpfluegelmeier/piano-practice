@@ -11,6 +11,7 @@ export const UNLOCK_ORDER: FamilyId[] = [
   'arpeggio', 'progression', 'coordination', 'trill', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
 ];
 /** Mastered items needed per newly unlocked family. */
+/** Masteries per unlock at the relaxed pace (see CHALLENGES for the others). */
 export const UNLOCK_EVERY = 3;
 export const BLOCK_SIZE = 3;
 export const CLEAN_SCORE = 90;
@@ -45,7 +46,24 @@ export type Entry = 'beginner' | 'intermediate' | 'advanced';
 export interface Profile {
   entry: Entry;
   graduatedAt?: number;
+  challenge?: Challenge;
 }
+
+/**
+ * How hard the app pushes (per player). Stretch: how far above the player's level new exercises
+ * are aimed (with a level − difficulty logistic of 0.7, +0.3 ≈ 40 % expected success, +0.7 ≈ 27 %,
+ * +1.1 ≈ 17 %). Gain: how fast levels move. Speed: masteries count this many times for stages
+ * (keys, hands together, sequence length). Unlock: masteries per new exercise type.
+ */
+export type Challenge = 'relaxed' | 'challenging' | 'tough';
+export const CHALLENGES: Record<Challenge, { name: string; help: string; stretch: number; gain: number; speed: number; unlockEvery: number }> = {
+  relaxed: { name: 'Relaxed', stretch: 0.3, gain: 1, speed: 1, unlockEvery: 3, help: 'Exercises slightly above your level; a new stage every 2 masteries, a new type every 3.' },
+  challenging: { name: 'Challenging', stretch: 0.7, gain: 1.4, speed: 2, unlockEvery: 2, help: 'Clearly above your level; a new stage with every mastery, a new type every 2.' },
+  tough: { name: 'Tough', stretch: 1.1, gain: 1.8, speed: 3, unlockEvery: 1, help: 'Well above your level: expect to struggle and to need many runs. Stages and types open fastest.' },
+};
+export const DEFAULT_CHALLENGE: Challenge = 'challenging';
+export const challengeOf = (lib: Library): Challenge => lib.profile?.challenge ?? DEFAULT_CHALLENGE;
+const pace = (lib: Library) => CHALLENGES[challengeOf(lib)];
 export const ENTRY_NAMES: Record<Entry, string> = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' };
 export const BEGINNER_START: FamilyId[] = ['rhythm', 'scale', 'chords'];
 export const BEGINNER_UNLOCK: FamilyId[] = ['coordination', 'arpeggio', 'progression'];
@@ -111,8 +129,8 @@ export interface Library {
   profile?: Profile; // missing = intermediate (data from before starting levels existed)
 }
 
-export function emptyLibrary(entry: Entry = 'intermediate'): Library {
-  return { items: [], session: { block: null, blocksDone: 0 }, profile: { entry } };
+export function emptyLibrary(entry: Entry = 'intermediate', challenge?: Challenge): Library {
+  return { items: [], session: { block: null, blocksDone: 0 }, profile: { entry, ...(challenge ? { challenge } : {}) } };
 }
 
 export const entryOf = (lib: Library): Entry => lib.profile?.entry ?? 'intermediate';
@@ -128,20 +146,22 @@ export function masteredCount(lib: Library, f?: FamilyId, basic?: boolean): numb
 
 /** Masteries of the current track that drive stages (advanced players start ahead). */
 export function stageMastered(lib: Library, f: FamilyId): number {
-  if (isFoundation(lib)) return masteredCount(lib, f, true);
-  return masteredCount(lib, f, false) + (entryOf(lib) === 'advanced' ? ADVANCED_BONUS : 0);
+  const speed = pace(lib).speed;
+  if (isFoundation(lib)) return masteredCount(lib, f, true) * speed;
+  return masteredCount(lib, f, false) * speed + (entryOf(lib) === 'advanced' ? ADVANCED_BONUS : 0);
 }
 
 /** Unlocks in the current track: [list, number unlocked so far]. */
-function track(lib: Library): { start: FamilyId[]; order: FamilyId[]; n: number; total: number } {
+function track(lib: Library): { start: FamilyId[]; order: FamilyId[]; n: number; total: number; every: number } {
+  const every = pace(lib).unlockEvery;
   if (isFoundation(lib)) {
     const total = masteredCount(lib, undefined, true);
-    return { start: BEGINNER_START, order: BEGINNER_UNLOCK, n: Math.floor(total / UNLOCK_EVERY), total };
+    return { start: BEGINNER_START, order: BEGINNER_UNLOCK, n: Math.floor(total / every), total, every };
   }
   const total = masteredCount(lib, undefined, false);
   // After the beginner track, its types stay unlocked (they are the first unlocks of the normal track).
   const head = lib.profile?.graduatedAt ? BEGINNER_UNLOCK.length : 0;
-  return { start: START_FAMILIES, order: UNLOCK_ORDER, n: head + Math.floor(total / UNLOCK_EVERY), total: total + head * UNLOCK_EVERY };
+  return { start: START_FAMILIES, order: UNLOCK_ORDER, n: head + Math.floor(total / every), total: total + head * every, every };
 }
 
 export function unlockedFamilies(lib: Library, unlockAll: boolean): FamilyId[] {
@@ -156,7 +176,7 @@ export function nextUnlock(lib: Library): { family: FamilyId; remaining: number 
   if (!isFoundation(lib) && entryOf(lib) === 'advanced') return null;
   const t = track(lib);
   if (t.n >= t.order.length) return null;
-  return { family: t.order[t.n], remaining: UNLOCK_EVERY * (t.n + 1) - t.total };
+  return { family: t.order[t.n], remaining: t.every * (t.n + 1) - t.total };
 }
 
 /** Where the player is now: beginner track, intermediate, or advanced (everything unlocked). */
@@ -334,7 +354,7 @@ export function newItem(lib: Library, skill: SkillState, f: FamilyId, rng: Rng, 
   const fam = familyById(f);
   const basic = isFoundation(lib);
   const m = stageMastered(lib, f);
-  const target = targetDifficulty(skill, f, rng);
+  const target = targetDifficulty(skill, f, rng, pace(lib).stretch);
   // Never hand out an exercise identical to a recent one of this type (or the one just played):
   // try other random variants until the notes differ.
   const recentItems = lib.items.filter((i) => i.family === f).sort((a, b) => b.createdAt - a.createdAt);

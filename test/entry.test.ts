@@ -32,7 +32,7 @@ describe('beginner track', () => {
           const ex = exerciseOf(it);
           expect(ex.key.tonic.acc).toBe(0);
           expect(ex.key.mode).toBe('major');
-          expect(it.targetBpm).toBeLessThanOrEqual(BASIC_MAX_BPM[Math.min(2, stageOf(stageMasteries))]);
+          expect(it.targetBpm).toBeLessThanOrEqual(BASIC_MAX_BPM[Math.min(2, stageOf(stageMastered(lib, f)))]);
           for (const e of ex.events) {
             expect(e.pitch.acc, `${f} accidental`).toBe(0);
             expect(e.midi, `${f} ${e.midi} too low`).toBeGreaterThanOrEqual(48);

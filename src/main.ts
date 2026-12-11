@@ -12,7 +12,7 @@ import {
   type Library, type Item, type Step, available, emptyLibrary, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
   planBlock, unlockedFamilies, nextUnlock, masteredCount, stageOf, stageMastered, CLEAN_NEEDED, REVIEW_DAYS,
   MAX_ATTEMPTS, MAX_ATTEMPTS_SHORT, SHORT_RUN_SECONDS, maybeGraduate, graduationLeft, phaseOf,
-  ENTRY_NAMES, INITIAL_BY_ENTRY, GRADUATE_AFTER, type Entry,
+  ENTRY_NAMES, INITIAL_BY_ENTRY, GRADUATE_AFTER, type Entry, CHALLENGES, challengeOf, type Challenge,
 } from './curriculum';
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
@@ -902,7 +902,8 @@ function scoreAndRecord(ex: Exercise, notes: PlayedNote[], openUntil: number) {
   let before = ratingOf(skill, family.id);
   let after = before;
   if (step.ratingOutcome !== null) {
-    ({ before, after } = applyOutcome(skill, family.id, it.difficulty, step.ratingOutcome, wasReview ? 0.3 : 0.6));
+    const gain = CHALLENGES[challengeOf(lib)].gain;
+    ({ before, after } = applyOutcome(skill, family.id, it.difficulty, step.ratingOutcome, (wasReview ? 0.3 : 0.6) * gain));
   }
   const unlockedNow = unlockedFamilies(lib, settings.unlockAll);
   if (maybeGraduate(lib, skill)) {
@@ -1520,6 +1521,12 @@ function renderSettings() {
     <section class="panel">
       <h2>Practice</h2>
       <div class="form-grid">
+        <label class="field"><span>Challenge</span>
+          <select id="s-challenge">${(Object.keys(CHALLENGES) as Challenge[])
+            .map((c) => `<option value="${c}"${challengeOf(lib) === c ? ' selected' : ''}>${CHALLENGES[c].name}</option>`)
+            .join('')}</select>
+          <small id="challenge-help">${esc(CHALLENGES[challengeOf(lib)].help)} Applies to new exercises.</small>
+        </label>
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
         <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
         <label class="check"><input id="s-auto" type="checkbox"${settings.autoContinue ? ' checked' : ''}> Keep going: a run at ${AUTO_SCORE}+ by its last bar flows straight into the next one (up to ${CHAIN_MAX} in a row)</label>
@@ -1593,6 +1600,16 @@ function renderSettings() {
       lastResult = null;
     }
   };
+  ($('#s-challenge') as HTMLSelectElement).onchange = async (e) => {
+    const c = (e.target as HTMLSelectElement).value as Challenge;
+    lib.profile = { ...(lib.profile ?? { entry: 'intermediate' }), challenge: c };
+    // Exercises of this block that were not started yet are picked again at the new pace.
+    const b = lib.session.block;
+    if (b) b.slots = b.slots.map((id, i) => (i <= b.index ? id : null));
+    await saveLib();
+    $('#challenge-help').textContent = `${CHALLENGES[c].help} Applies to new exercises.`;
+    updateLevelPanel();
+  };
   ($('#s-auto') as HTMLInputElement).onchange = (e) => {
     settings.autoContinue = (e.target as HTMLInputElement).checked;
     void saveSettings();
@@ -1647,8 +1664,9 @@ function renderSettings() {
     $('#s-reset-yes').onclick = async () => {
       stopAll();
       const entry = lib.profile?.entry ?? 'intermediate';
+      const challenge = lib.profile?.challenge;
       await store.clearUserData(uid());
-      await store.saveLibrary(emptyLibrary(entry), uid());
+      await store.saveLibrary(emptyLibrary(entry, challenge), uid());
       await store.saveSkill({ ...emptySkill(), initial: INITIAL_BY_ENTRY[entry] }, uid());
       await loadState();
       renderSettings();
