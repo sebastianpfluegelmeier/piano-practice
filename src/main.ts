@@ -765,7 +765,7 @@ function hideLive() {
 function showLive(vs: (LiveVerdict | null)[]) {
   const list = vs.filter((v): v is LiveVerdict => !!v);
   if (!list.length || !cur) return;
-  const cls = { ok: 'r-ok', early: 'r-off', late: 'r-off', wrong: 'r-off', extra: 'r-off', missed: 'r-missed' } as const;
+  const cls = { ok: 'r-ok', early: 'r-off', late: 'r-off', wrong: 'r-off', extra: 'r-off', missed: 'r-missed', short: 'r-off', long: 'r-off' } as const;
   // Wrong and extra notes have no note of their own in the score: mark where they happened.
   for (const v of list) if ((v.kind === 'wrong' || v.kind === 'extra') && v.index === undefined) markExtra(v.midi);
   const rank = { 'r-ok': 0, 'r-off': 1, 'r-missed': 2 } as const;
@@ -783,7 +783,7 @@ function showLive(vs: (LiveVerdict | null)[]) {
     el.classList.add(c);
   }
   // One message for the most important verdict; a fresh one isn't replaced by something less important.
-  const order: LiveVerdict['kind'][] = ['wrong', 'extra', 'missed', 'late', 'early', 'ok'];
+  const order: LiveVerdict['kind'][] = ['wrong', 'extra', 'missed', 'late', 'early', 'short', 'long', 'ok'];
   const v = [...list].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (b.dyn ? 1 : 0) - (a.dyn ? 1 : 0))[0];
   const dyn = v.dyn === 'loud' ? 'too loud' : v.dyn === 'soft' ? 'too soft' : '';
   let text = '';
@@ -800,6 +800,10 @@ function showLive(vs: (LiveVerdict | null)[]) {
   } else if (v.kind === 'late' || v.kind === 'early') {
     text = `${v.kind === 'late' ? 'Late' : 'Early'} ${Math.abs(v.errMs ?? 0)} ms${dyn ? ` · ${dyn}` : ''}`;
     kind = 'time';
+  } else if (v.kind === 'short' || v.kind === 'long') {
+    const note = v.midi !== undefined ? ` ${midiName(v.midi)}` : '';
+    text = v.kind === 'short' ? `Too short${note}` : `Held too long${note}`;
+    kind = 'len';
   } else if (dyn) {
     text = dyn[0].toUpperCase() + dyn.slice(1);
     kind = 'dyn';
@@ -1388,6 +1392,7 @@ function onNote(m: NoteMsg) {
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
     if (m.type === 'on' && live) showLive([live.onNote(m.midi, mapVel(m.vel), t)]);
     else if (m.type === 'off') {
+      if (live) showLive([live.onNoteOff(m.midi, t)]);
       let found = false;
       for (let i = played.length - 1; i >= 0; i--) {
         if (played[i].midi === m.midi && played[i].off === null) {

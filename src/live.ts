@@ -1,11 +1,12 @@
 // Live judgement of single notes while a run is playing. Approximate on purpose: it gives quick
-// hints (wrong, extra, early, late, missed, loud, soft); the score after the run is the real verdict.
+// hints (wrong, extra, early, late, missed, loud, soft, too short / too long); the score after the
+// run is the real verdict.
 
 import type { Exercise } from './types';
-import { exerciseTolerance } from './scoring';
+import { exerciseTolerance, lengthLimits } from './scoring';
 
 /** wrong: a key that isn't written here; extra: a written pitch played once too often (or far off its time). */
-export type LiveKind = 'ok' | 'early' | 'late' | 'wrong' | 'extra' | 'missed';
+export type LiveKind = 'ok' | 'early' | 'late' | 'wrong' | 'extra' | 'missed' | 'short' | 'long';
 
 export interface LiveVerdict {
   kind: LiveKind;
@@ -31,6 +32,9 @@ interface Target {
   level: number;
   beat: number;
   done: boolean;
+  /** How long it should be held, from the moment it was played (see lengthLimits). */
+  min?: number;
+  max?: number;
 }
 
 export class LiveJudge {
@@ -42,6 +46,8 @@ export class LiveJudge {
   private norms: number[] = [];
   private slotsStarted = new Set<number>();
   private slotsReported = new Set<number>();
+  /** Keys down that matched a written note: when they went down, and whether "too long" was said. */
+  private held = new Map<number, { g: Target; on: number; flagged: boolean }>();
 
   constructor(private ex: Exercise) {
     this.beatMs = 60000 / ex.bpm;
@@ -65,7 +71,8 @@ export class LiveJudge {
         sustain += next.dur;
         end += next.dur;
       }
-      this.targets.push({ i, midi: e.midi, t, win, sustain: sustain * this.beatMs, level: e.level ?? 1, beat: e.beat, done: false });
+      const lim = lengthLimits(ex, i, this.beatMs);
+      this.targets.push({ i, midi: e.midi, t, win, sustain: sustain * this.beatMs, level: e.level ?? 1, beat: e.beat, done: false, min: lim.min, max: lim.max });
     }
   }
 
@@ -89,9 +96,21 @@ export class LiveJudge {
       return { kind: near ? 'extra' : 'wrong', midi, beat: t / this.beatMs };
     }
     best.done = true;
+    this.held.set(midi, { g: best, on: t, flagged: false });
     const err = t - best.t;
     const kind: LiveKind = Math.abs(err) <= this.tol ? 'ok' : err < 0 ? 'early' : 'late';
     return { kind, index: best.i, errMs: Math.round(err), dyn: this.dynamics(vel, best.level), beat: best.beat };
+  }
+
+  /** A key came up at `t` ms: too short? (Too long is reported by sweep while the key is still down.) */
+  onNoteOff(midi: number, t: number): LiveVerdict | null {
+    const h = this.held.get(midi);
+    if (!h) return null;
+    this.held.delete(midi);
+    const len = t - h.on;
+    if (h.g.min !== undefined && len < h.g.min) return { kind: 'short', index: h.g.i, midi, beat: h.g.beat };
+    if (!h.flagged && h.g.max !== undefined && len > h.g.max) return { kind: 'long', index: h.g.i, midi, beat: h.g.beat };
+    return null;
   }
 
   /** Compare with the player's own recent level (accented notes are expected to be louder). */
@@ -136,6 +155,13 @@ export class LiveJudge {
       if (!g.done && t > g.t + g.win) {
         g.done = true;
         out.push({ kind: 'missed', index: g.i, midi: g.midi, beat: g.beat });
+      }
+    }
+    // Keys still down past their length into a rest.
+    for (const [midi, h] of this.held) {
+      if (!h.flagged && h.g.max !== undefined && t - h.on > h.g.max) {
+        h.flagged = true;
+        out.push({ kind: 'long', index: h.g.i, midi, beat: h.g.beat });
       }
     }
     return out;

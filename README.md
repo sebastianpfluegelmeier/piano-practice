@@ -73,6 +73,7 @@ A new player picks where to start. These are starting points on one path, not se
 - **Loudness calibration** (Settings → Dynamics): play middle C 20 times from as soft as possible to as loud as possible; the microphone level of each attack is paired with its velocity and a monotone curve is fitted. Dynamics (evenness, accents, live "too loud/soft") are then judged on how loud notes actually sound on this piano rather than on raw velocity.
 - Timing, dynamics and articulation scores use a gentle curve (80 → 90, 60 → 79); accuracy (mistakes) is not curved.
 - The audio and system clocks are mapped with the median of many readings (a single reading right after audio starts can be 10–20 ms off).
+- Note lengths (in Articulation): unmarked notes of a beat or longer must be held for at least 75 % of their value; a note followed by a rest of half a beat or more must not be held into it (more than a third of a beat, at least 150 ms); staccato notes at most 60 % of their value; held notes nearly to the end. Shorter unmarked notes followed by another note are free. While playing: "Too short" / "Held too long" hints.
 - Timing tolerance: 7 % of the time between notes (at most a beat) + 8 ms, 15–110 ms: ~78 ms for quarters at 60 BPM, ~43 ms for eighths at 60, ~17 ms for sixteenths at 120. Up to 75 BPM a soft tick sounds between the metronome clicks.
 - A run ends right after its last note, not at the final barline.
 

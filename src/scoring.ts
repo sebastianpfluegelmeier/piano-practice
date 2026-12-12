@@ -77,6 +77,41 @@ export function accuracy(missed: number, extra: number, expected: number): numbe
 }
 
 /**
+ * How long a written note should be held (shared by the score and the live hints), in ms from the
+ * moment it was played: `min` (released earlier is too short) and `max` (held longer runs into a
+ * rest or ignores staccato). Unmarked notes shorter than a beat and notes followed by another note
+ * are free: detached or connected is a matter of style there.
+ */
+export function lengthLimits(ex: Exercise, i: number, beatMs: number): { min?: number; max?: number; why?: 'hold' | 'staccato' } {
+  const e = ex.events[i];
+  // Written length including tied continuations.
+  let sustain = e.dur;
+  let end = e.beat + e.dur;
+  for (;;) {
+    const next = ex.events.find((x) => x.tied && x.midi === e.midi && x.hand === e.hand && Math.abs(x.beat - end) < 1e-6);
+    if (!next) break;
+    sustain += next.dur;
+    end += next.dur;
+  }
+  const durMs = sustain * beatMs;
+  const out: { min?: number; max?: number; why?: 'hold' | 'staccato' } = {};
+  if (e.hold) {
+    out.min = durMs - Math.max(0.25 * beatMs, 120);
+    out.why = 'hold';
+  } else if (e.art === 'staccato') {
+    out.max = Math.max(0.6 * durMs, 60);
+    out.why = 'staccato';
+  } else if (e.art !== 'legato' && sustain >= 1 - 1e-6) out.min = 0.75 * durMs;
+  // A rest after the note (in its hand and voice): don't hold well into it.
+  if (out.why !== 'staccato') {
+    const next = Math.min(...ex.events.filter((x) => !x.tied && x.hand === e.hand && (x.voice ?? 0) === (e.voice ?? 0) && x.beat > e.beat + 1e-6).map((x) => x.beat), Infinity);
+    const isLast = next === Infinity;
+    if (!isLast && next - end >= 0.5 - 1e-6) out.max = durMs + Math.max(beatMs / 3, 150);
+  }
+  return out;
+}
+
+/**
  * Overall score: how well you played (timing, dynamics, articulation) multiplied by accuracy.
  * Mistakes scale everything down instead of being one item in an average.
  */
@@ -243,7 +278,8 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
     dynamics = 0.6 * mean(shapeParts) + 0.4 * (evenParts.length ? mean(evenParts) : mean(shapeParts));
   } else if (evenParts.length) dynamics = mean(evenParts);
 
-  // Articulation.
+  // Articulation: note lengths (held notes, staccato, unmarked notes of a beat or more, rests
+  // after a note) and legato connections.
   let artOk = 0;
   let artN = 0;
   const lane = (hand: Hand, voice: number) =>
@@ -255,14 +291,17 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
         const { e, i } = l[k];
         const p = match.get(i);
         if (!p || p.off === null) continue;
-        const durMs = e.dur * beatMs;
-        if (e.hold) {
+        const lim = lengthLimits(ex, i, beatMs);
+        const held = p.off - p.on;
+        if (lim.min !== undefined) {
           artN++;
-          if (p.off >= e.beat * beatMs + durMs - Math.max(0.25 * beatMs, 120)) artOk++;
-        } else if (e.art === 'staccato') {
+          if (held >= lim.min) artOk++;
+        }
+        if (lim.max !== undefined) {
           artN++;
-          if (p.off - p.on <= Math.max(0.6 * durMs, 60)) artOk++;
-        } else if (e.art === 'legato') {
+          if (held <= lim.max) artOk++;
+        }
+        if (e.art === 'legato') {
           // Chords (e.g. thirds) count once: legato if at least one voice connects to the next chord.
           if (k > 0 && Math.abs(l[k - 1].e.beat - e.beat) < 1e-6) continue;
           let n = k + 1;
