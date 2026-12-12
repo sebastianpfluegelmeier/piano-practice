@@ -26,6 +26,10 @@ Every exercise is 1, 2, 4, 8 or 16 bars long; repetitions are 1×, 2× or 4×. C
 
 Each run repeats short patterns back to back (up to 4×, about 30 seconds per run); exercises that already repeat a figure internally (trills, thumb-under, rotation, independence, slurs, thirds, ricochet) are played once. Each exercise is time-boxed to about 3 minutes in total (Settings → Time per exercise); if it isn't mastered by then it comes back tomorrow. The score shows one pass with repeat signs. While playing, notes turn green / orange / red and a short hint appears next to the cursor (wrong note, extra note, missed, early, late, too loud/soft); wrong and extra notes also leave a small red marker ("+E4") in the score where they happened, until the next run. A short note struck twice counts as an extra note, live and in the score; re-striking a held note doesn't. After a run, the one big button says **Continue** and goes straight into the next run (new exercises get a two-bar count-in).
 
+## Guide
+
+A fourth tab, **Guide**, collects every explanation: piano basics, reading the notes, how runs are scored, the "How to play" text of every exercise type, and two reference articles: **Scale fingering** (principles, recurring patterns, and a table plus keyboard picture for all 12 major and 12 harmonic minor scales, both hands) and **Arpeggio fingering** (all major and minor triads). Searchable. Each "How to play" pop-up links to its article.
+
 ## Studies (in the spirit of Mikrokosmos)
 
 Generated, original material using the techniques Bartók's Mikrokosmos is built on:

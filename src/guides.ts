@@ -14,7 +14,7 @@ export interface GuideHtml {
   html: string;
 }
 
-const BASICS = ul([
+export const BASICS = ul([
   '<b>Finger numbers:</b> thumb = 1, index = 2, middle = 3, ring = 4, little finger = 5, in both hands. The small numbers above or below the notes are these fingers.',
   '<b>Sitting:</b> bench high enough that your forearms are level with the keys; sit on the front half, far enough back that your elbows are slightly in front of your body.',
   '<b>Hand shape:</b> fingers gently curved as if holding a ball; play on the fingertips, the thumb on its outer corner. The wrist stays roughly level with the hand, not dropped below the keys.',
@@ -22,7 +22,7 @@ const BASICS = ul([
 ]);
 
 /** Extra help for beginner exercises: reading notes and note values. */
-const READING = ul([
+export const READING = ul([
   '<b>Right hand reads the treble clef</b> (the upper staff). Middle C (C4) sits on a short extra line just below the staff. Going up: D hangs below the bottom line, E is on the bottom line, F in the first space, G on the second line, then A, B, and C5 in the third space.',
   '<b>Left hand reads the bass clef</b> (the lower staff). C3 is in the second space from the bottom; middle C is on a short extra line just above the staff. Lines from the bottom: G, B, D, F, A; spaces: A, C, E, G.',
   '<b>Note values:</b> a hollow note without a stem (whole note) lasts 4 beats, a hollow note with a stem (half note) 2 beats, a filled note with a stem (quarter note) 1 beat. A rest is silence of the same length: lift the finger.',
@@ -32,7 +32,7 @@ const READING = ul([
 
 // ---------------------------------------------------------------- per-family text
 
-const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; practise: string[] }> = {
+export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; practise: string[] }> = {
   scale: {
     what: 'Scales train the thumb crossing, evenness and the standard fingering patterns that recur in most music.',
     how: [
@@ -283,7 +283,7 @@ const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: string[]; 
 
 // ---------------------------------------------------------------- dynamic fingering
 
-function scaleFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
+export function scaleFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
   const key = ex.key;
   const t = scaleTable(key);
   if (!t) return { html: '', figs: [] };
@@ -323,7 +323,7 @@ function scaleFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
   return { html: `<p>Standard fingering for ${esc(names[0])} ${key.mode === 'major' ? 'major' : 'harmonic minor'} (one octave, going up; going down uses the same fingers in reverse):</p>${table}${txt}`, figs: [mk('R'), mk('L')] };
 }
 
-function arpFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
+export function arpFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
   const chord = String(ex.params.chord);
   const tones: IntervalName[] =
     chord === 'maj' ? ['P1', 'M3', 'P5'] : chord === 'min' ? ['P1', 'm3', 'P5'] : chord === 'dom7' ? ['P1', 'M3', 'P5', 'm7'] : ['P1', 'm3', 'd5', 'd7'];

@@ -136,10 +136,10 @@ h1 { margin: 0; font-size: clamp(1.35rem, 4vw, 1.75rem); font-weight: 720; lette
 .midi-pill.warn .midi-dot { background: var(--warn); }
 
 .activity-tabs {
-  flex: 0 1 22rem;
+  flex: 0 1 30rem;
   padding: 0.2rem;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.2rem;
   border: 1px solid var(--line);
   border-radius: 0.9rem;
@@ -272,6 +272,30 @@ h1 { margin: 0; font-size: clamp(1.35rem, 4vw, 1.75rem); font-weight: 720; lette
 .fing-table td.thumb { color: var(--accent); font-weight: 800; }
 .fing-table td.four { color: var(--warn); font-weight: 800; }
 @media (max-width: 52rem) { .guide-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Guide (wiki) ---------- */
+.wiki { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: 1rem; margin-top: 0.8rem; }
+.wiki-nav { display: flex; flex-direction: column; gap: 0.15rem; align-self: start; }
+.wiki-search { width: 100%; min-height: 2.5rem; padding: 0 0.8rem; margin-bottom: 0.4rem; border: 1px solid var(--line); border-radius: 0.7rem; background: var(--surface); color: var(--ink); font: inherit; font-size: 0.92rem; }
+.wiki-group { margin: 0.8rem 0 0.2rem; color: var(--muted); font-size: 0.74rem; font-weight: 760; letter-spacing: 0.04em; text-transform: uppercase; }
+.wiki-link { display: block; width: 100%; text-align: left; padding: 0.42rem 0.7rem; border: 0; border-radius: 0.6rem; background: transparent; color: var(--ink); font: inherit; font-size: 0.92rem; font-weight: 620; cursor: pointer; }
+.wiki-link:hover { background: var(--surface-soft); }
+.wiki-link.active { background: var(--accent-soft); color: var(--accent); }
+.wiki-article { min-width: 0; padding: 1.1rem 1.3rem 1.5rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--surface); }
+.wiki-article > h2 { margin: 0 0 0.5rem; font-size: 1.5rem; letter-spacing: -0.03em; }
+.wiki-body { max-width: 52rem; }
+.wiki-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 0.8rem; }
+.wiki-card { padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: 0.9rem; background: var(--surface-soft); }
+.wiki-card h4 { margin: 0 0 0.3rem; font-size: 1.02rem; }
+.wiki-card > p { margin: 0.2rem 0 0.4rem; font-size: 0.86rem; color: var(--muted); }
+.wiki-card ul { margin: 0.4rem 0; padding-left: 1.1rem; font-size: 0.86rem; }
+.wiki-card summary { cursor: pointer; color: var(--accent); font-size: 0.86rem; font-weight: 700; }
+.wiki-figs { display: grid; gap: 0.6rem; margin-top: 0.5rem; }
+.wiki-figs svg { max-width: 100%; height: auto; }
+.wiki-more { margin: 1rem 0 0; }
+@media (max-width: 46rem) {
+  .wiki { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---------- Pop-up (how to play, run details) ---------- */
 .modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom)); background: rgb(12 16 14 / 0.42); }
@@ -411,6 +435,10 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
   .activity-tab { min-height: 2.1rem; }
   .view { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   #view-practice { margin-top: 0.5rem; overflow: hidden; gap: 0.4rem; }
+  #view-guide { overflow: hidden; }
+  #view-guide .wiki { height: calc(100% - 0.8rem); }
+  #view-guide .wiki-nav { height: 100%; overflow: auto; align-self: stretch; overscroll-behavior: contain; }
+  #view-guide .wiki-article { height: 100%; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   #view-practice > * { flex: none; }
   .pv-status { white-space: nowrap; row-gap: 0.25rem; }
   .pv-status .st-group { flex-wrap: nowrap; }
@@ -456,7 +484,7 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 /* Single screen, narrower (tablet portrait): status and controls take two lines instead of squeezing. */
 @media (min-width: 46rem) and (min-height: 33rem) and (max-width: 66rem) {
   h1 { display: none; }
-  .activity-tabs { flex-basis: 19rem; }
+  .activity-tabs { flex-basis: 25rem; }
   .controls { height: auto; flex-wrap: wrap; row-gap: 0.35rem; }
   .controls .feedback { order: -1; flex: 1 1 100%; margin: 0; -webkit-line-clamp: 1; }
   .controls .spacer-auto { margin-left: auto; }

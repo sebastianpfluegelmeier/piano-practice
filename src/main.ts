@@ -2,6 +2,7 @@ import './style.css';
 import { Midi, type NoteMsg } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
+import { articles } from './wiki';
 import { renderScore, scoreLayout, loadNotationFonts, type Rendered } from './notation';
 import { guideHtml } from './guides';
 import { FAMILIES, familyById, autoReps, withRepeats, buildExercise } from './engine';
@@ -69,6 +70,7 @@ function showView(v: string) {
   for (const s of document.querySelectorAll<HTMLElement>('.view')) s.hidden = s.id !== `view-${v}`;
   if (v === 'progress') renderProgress();
   if (v === 'settings') renderSettings();
+  if (v === 'guide') renderGuide();
   if (v === 'practice' && mode !== 'run' && mode !== 'countin') {
     // Settings may have changed which families are available.
     const b = lib.session.block;
@@ -195,6 +197,49 @@ function practiceSkeleton() {
   $('#tempo-up').onclick = () => changeTempo(1);
 }
 
+// ---------------------------------------------------------------- guide (wiki)
+
+let guideArticle = 'scale-fingering';
+
+function renderGuide(id?: string) {
+  if (id) guideArticle = id;
+  const all = articles();
+  const el = $('#view-guide');
+  if (!el.querySelector('.wiki')) {
+    el.innerHTML = `
+      <div class="wiki">
+        <nav class="wiki-nav" aria-label="Articles">
+          <input class="wiki-search" id="wiki-search" type="search" placeholder="Search the guide" autocomplete="off">
+          <div id="wiki-list"></div>
+        </nav>
+        <article class="wiki-article" id="wiki-article"></article>
+      </div>`;
+    ($('#wiki-search') as HTMLInputElement).oninput = () => renderGuide();
+  }
+  const q = ($('#wiki-search') as HTMLInputElement).value.trim().toLowerCase();
+  const text = (html: string) => html.replace(/<[^>]+>/g, ' ').toLowerCase();
+  const shown = all.filter((a) => !q || a.title.toLowerCase().includes(q) || text(a.html).includes(q));
+  const groups = [...new Set(shown.map((a) => a.group))];
+  $('#wiki-list').innerHTML = groups.length
+    ? groups
+        .map(
+          (g) => `<p class="wiki-group">${esc(g)}</p>${shown
+            .filter((a) => a.group === g)
+            .map((a) => `<button class="wiki-link${a.id === guideArticle ? ' active' : ''}" type="button" data-article="${a.id}">${esc(a.title)}</button>`)
+            .join('')}`,
+        )
+        .join('')
+    : '<p class="empty">Nothing found.</p>';
+  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-article]')) b.onclick = () => renderGuide(b.dataset.article);
+  const a = all.find((x) => x.id === guideArticle) ?? all[0];
+  const art = $('#wiki-article');
+  if (art.dataset.id !== a.id) {
+    art.dataset.id = a.id;
+    art.innerHTML = `<h2>${esc(a.title)}</h2><div class="guide-text wiki-body">${a.html}</div>`;
+    art.scrollTop = 0;
+  }
+}
+
 // ---------------------------------------------------------------- how-to-play guide
 
 function guideSeen(): Set<string> {
@@ -233,7 +278,17 @@ function closeModal() {
 function toggleGuide(open?: boolean) {
   const show = open ?? modalKind !== 'guide';
   if (!show || !cur) return closeModal();
-  openModal('guide', `How to play: ${cur.family.name}`, guideHtml(cur.ex));
+  const target = cur.family.id === 'scale' ? 'scale-fingering' : cur.family.id === 'arpeggio' ? 'arpeggio-fingering' : `family-${cur.family.id}`;
+  openModal(
+    'guide',
+    `How to play: ${cur.family.name}`,
+    `${guideHtml(cur.ex)}<p class="wiki-more"><button class="quiet-button" id="open-wiki" type="button">${cur.family.id === 'scale' ? 'Fingering for every scale in the Guide' : cur.family.id === 'arpeggio' ? 'Fingering for every arpeggio in the Guide' : 'More in the Guide'} →</button></p>`,
+  );
+  $('#open-wiki').onclick = () => {
+    closeModal();
+    showView('guide');
+    renderGuide(target);
+  };
   const seen = guideSeen();
   seen.add(cur.family.id);
   try {
