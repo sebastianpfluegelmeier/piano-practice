@@ -136,7 +136,7 @@ function practiceSkeleton() {
         </span>
         <span class="block-info"><span class="pips" id="block-dots"></span><span id="block-label"></span></span>
       </div>
-      <div class="st-group st-run"><span class="focus-chip" id="focus-chip" hidden>Only <b id="focus-name"></b><button type="button" id="focus-end" title="End focus: back to the mixed rotation">End</button></span><span id="item-label"></span><span class="pips" id="clean-dots"></span></div>
+      <div class="st-group st-run"><button type="button" class="focus-toggle" id="btn-focus" title="Practise only this exercise type until you end it">Only this</button><span class="focus-chip" id="focus-chip" hidden>Only <b id="focus-name"></b><button type="button" id="focus-end" title="End focus: back to the mixed rotation">End</button></span><span id="item-label"></span><span class="pips" id="clean-dots"></span></div>
       <div class="st-sub"><span id="diff-label"></span><span id="runs-label"></span></div>
     </section>
     <div class="pv-head">
@@ -168,7 +168,6 @@ function practiceSkeleton() {
       <p class="feedback" id="feedback" aria-live="polite"></p>
       <button class="quiet-button rate-btn" id="btn-easy" type="button" title="Too easy: raise my level for this type and give me a new one">Too easy</button>
       <button class="quiet-button rate-btn" id="btn-hard" type="button" title="Too hard: lower my level for this type and give me a new one">Too hard</button>
-      <button class="quiet-button" id="btn-focus" type="button" title="Practise only this exercise type until you end it">Only this</button>
       <button class="quiet-button" id="btn-next" type="button">Skip</button>
       <button class="primary-button" id="btn-start" type="button">Start</button>
     </div>
@@ -360,9 +359,7 @@ function syncFocus() {
   const f = lib.session.focus;
   $('#focus-chip').hidden = !f;
   if (f) $('#focus-name').textContent = familyById(f).name;
-  const b = $('#btn-focus');
-  b.textContent = f ? 'End focus' : 'Only this';
-  b.classList.toggle('is-on', !!f);
+  $('#btn-focus').hidden = !!f;
 }
 
 async function saveLib() {

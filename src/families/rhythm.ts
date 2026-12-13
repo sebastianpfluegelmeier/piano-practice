@@ -1,6 +1,7 @@
 import { type Rng, pick, weighted } from '../rng';
 import { keyDifficulty, keyLabel, makeKey, pitch, scaleDegree, addInterval, midiOf, pcOf, type Key, type Pitch } from '../theory';
 import { type Family, Seq, sampleKey } from './common';
+import { motifMelody } from '../melody';
 
 /** A rhythm cell spans `span` beats; notes are [offset, duration] pairs; rest = no note. */
 interface Cell {
@@ -370,38 +371,26 @@ export const coordination: Family<CoordP> = {
     // Melody: chord tones on the beats, steps (passing notes) in between, from the 3rd to the 10th of
     // the scale, so it stays above the left-hand chords (which reach up to about D4).
     const LOW = 2, HIGH = 9;
-    let cur = weighted(rng, [{ item: 2, w: 1 }, { item: 4, w: 1 }, { item: 7, w: 1 }]);
-    let dir = rng() < 0.5 ? 1 : -1;
     const midiAt = (d: number) => midiOf(scaleP(d, 4));
     const tritone = (a: number, b: number) => Math.abs(midiAt(a) - midiAt(b)) % 12 === 6;
-    const played: number[] = [];
+    // A one-bar motif, the same motif in sequence over the next chord, a contrasting bar heading for
+    // the tonic (degree 7), held in the last bar.
+    const degs = motifMelody({
+      rng,
+      rhythm: line,
+      bpb,
+      lo: LOW,
+      hi: HIGH,
+      start: weighted(rng, [{ item: 2, w: 1 }, { item: 4, w: 1 }, { item: 7, w: 1 }]),
+      goal: 7,
+      goalInRhythm: false,
+      maxStep: 4,
+      steps: [{ item: 1, w: 6 }, { item: 2, w: 3 }, { item: 0, w: 1 }, { item: 3, w: 1 }, { item: 4, w: 0.6 }],
+      chordTone: (x, bar) => [0, 2, 4].some((k) => (((x - prog[bar] - k) % 7) + 7) % 7 === 0),
+      bad: tritone,
+    });
     line.forEach((n, k) => {
-      const bar = Math.floor(n.off / bpb);
-      const chordRoot = prog[bar];
-      const onBeat = Math.abs(n.off - Math.round(n.off)) < 1e-6;
-      const tones = [chordRoot, chordRoot + 2, chordRoot + 4, chordRoot + 7, chordRoot - 3, chordRoot - 5]
-        .filter((x) => x >= LOW && x <= HIGH && !tritone(x, cur));
-      const thrice = (x: number) => played.length >= 2 && played[played.length - 1] === x && played[played.length - 2] === x;
-      let next: number;
-      if (onBeat && tones.length) {
-        const near = [...tones].filter((x) => !thrice(x)).sort((x, y) => Math.abs(x - cur) - Math.abs(y - cur));
-        const pool = near.length ? near : tones;
-        next = pool.length > 1 && rng() < 0.3 ? pool[1] : pool[0];
-      } else {
-        // Passing and neighbour notes: keep going the same way most of the time, turn at the edges.
-        if (rng() < 0.3) dir = -dir;
-        next = cur + dir;
-        if (next > HIGH || next < LOW || tritone(next, cur)) {
-          dir = -dir;
-          next = cur + dir;
-        }
-      }
-      // The last few notes head for the final tonic (degree 7), at most a third away from it.
-      const left = line.length - 1 - k;
-      if (left < 3 && Math.abs(7 - next) > 2 * (left + 1)) next = cur + Math.sign(7 - cur) * Math.min(2, Math.abs(7 - cur));
-      if (next !== cur) dir = Math.sign(next - cur);
-      cur = next;
-      played.push(cur);
+      const cur = degs[k];
       let tuplet;
       if (n.tuplet) {
         if (!tups.has(n.tuplet.group)) tups.set(n.tuplet.group, seq.newTuplet(n.tuplet.n, n.tuplet.span));

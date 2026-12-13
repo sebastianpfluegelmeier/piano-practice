@@ -127,13 +127,13 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
     practise: ['Short bursts at high speed with full relaxation work better than long slow trills.'],
   },
   rotation: {
-    what: 'Forearm rotation: turning the forearm like a door handle to play a note, instead of lifting the finger.',
+    what: 'Forearm rotation: turning the forearm like a door key to play two notes in alternation (as in Alberti basses, broken octaves and tremolos), instead of lifting the fingers.',
     how: [
-      'Hold the long note down. It is the pivot.',
-      'Play the repeated note by rotating the forearm toward it; the finger stays firm and almost still on the key surface.',
-      'Small motion, relaxed: the sound should be full but not harsh.',
+      'The two notes alternate in even eighths. The forearm rocks between them; the fingers stay close to the keys and barely lift.',
+      'Small motion, relaxed wrist: the sound should be full but not harsh.',
+      'Wider intervals (fourths, fifths) need more rotation; keep the hand in its five-finger position.',
     ],
-    mistakes: ['Releasing the held note while rotating.', 'Lifting the finger instead of rotating.'],
+    mistakes: ['Lifting the fingers instead of rotating.', 'A stiff wrist: the rotation turns into a shake from the elbow.', 'Uneven eighths (the thumb note louder or longer).'],
     practise: ['Exaggerate the rotation at first, then make it smaller until it is barely visible.'],
   },
   independence: {

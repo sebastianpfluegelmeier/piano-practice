@@ -7,7 +7,7 @@ The app hands you one random exercise at a time, aimed slightly above your curre
 ## Exercise families
 
 **Technique** (after Jason Peterson's "top 10 daily exercises"):
-scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 4, thumb-under drills (the thumb only on white keys), legato thirds, wrist ricochet sixths, octave scales (one octave), trills per finger pair, wrist rotation, finger independence, two-note slurs.
+scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 4, thumb-under drills (the thumb only on white keys), legato thirds, wrist ricochet sixths, octave scales (one or two octaves, with 8va), trills per finger pair, forearm rotation (two notes alternating), finger independence, two-note slurs.
 
 **Harmony**: chord voicings (triads → shells, rootless A/B, drop-2, altered dominants) and procedurally generated progressions. Progressions are built backwards from the tonic: each chord gets a "preparer" (diatonic fifth, ii of a dominant, secondary dominant, tritone sub, backdoor, Coltrane, chromatic ii–V) depending on the level, then voiced with minimal voice movement. In free-voicing mode only chord symbols are shown and any voicing with the right guide tones counts.
 

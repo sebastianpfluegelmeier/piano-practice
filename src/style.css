@@ -580,3 +580,6 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .flash-intro .fi-weak { font-size: 0.9rem; }
 .focus-chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.1rem 0.25rem 0.1rem 0.6rem; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 700; }
 .focus-chip button { border: 0; border-radius: 999px; padding: 0.1rem 0.55rem; background: rgba(255,255,255,0.25); color: inherit; font: inherit; cursor: pointer; }
+.focus-chip[hidden], .focus-toggle[hidden] { display: none; }
+.focus-toggle { border: 1px solid var(--line, #d6dad8); border-radius: 999px; padding: 0.05rem 0.6rem; background: transparent; color: inherit; font: inherit; font-size: 0.85em; cursor: pointer; margin-right: 0.4rem; }
+.focus-toggle:hover { border-color: var(--accent); color: var(--accent); }

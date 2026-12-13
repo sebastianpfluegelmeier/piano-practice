@@ -70,6 +70,115 @@ function tune(rng: Rng, tier: number, bars: number, lo: number, hi: number, goal
   return notes;
 }
 
+/** Two-voice consonances (upper minus lower, in semitones mod 12): unison/octave, thirds, fifth, sixths. */
+const CONSONANT = new Set([0, 3, 4, 7, 8, 9]);
+const PERFECT = new Set([0, 7]);
+
+/**
+ * The leader's tune for a canon, written note by note against its own imitation (`folD(d)` in the
+ * other hand, `delay` beats later), with two-voice counterpoint rules: consonant intervals on every
+ * strong beat (beats 1 and 3), dissonances on weak beats only by step, no parallel octaves or fifths.
+ * Five-finger range 0..4, ending on the tonic. Several attempts; the one with the fewest rule
+ * breaks wins (normally none).
+ */
+export function canonTune(
+  rng: Rng, tier: number, bars: number, delay: number, folD: (d: number) => number, leader: 'R' | 'L', pcAt: (d: number) => number,
+): { d: number; beat: number; dur: number }[] {
+  const body = rhythmForm(rng, tier, bars - 1, 4);
+  const rhythm = [...body.map((n) => ({ beat: n.off, dur: n.dur })), { beat: (bars - 1) * 4, dur: 4 }];
+  const finalBeat = (bars - 1) * 4;
+  const EPS = 1e-6;
+  let best: { d: number; beat: number; dur: number }[] | null = null;
+  let bestCost = Infinity;
+  for (let attempt = 0; attempt < 40 && bestCost > 0; attempt++) {
+    const notes: { d: number; beat: number; dur: number }[] = [];
+    let cost = 0;
+    let dir = rng() < 0.5 ? 1 : -1;
+    // Sounding degree of each voice at time t (the leader holds its last note to the end).
+    const leadAt = (t: number, ns: typeof notes) => {
+      const n = ns.find((x, i) => x.beat <= t + EPS && (t < x.beat + x.dur - EPS || (i === rhythm.length - 1 && t >= x.beat)));
+      return n?.d;
+    };
+    const folAt = (t: number, ns: typeof notes) => {
+      const n = ns.find((x, i) => x.beat + delay <= t + EPS && (t < x.beat + delay + x.dur - EPS || i === rhythm.length - 1));
+      return n === undefined ? undefined : folD(n.d);
+    };
+    const vertical = (l: number, f: number) => {
+      const [up, low] = leader === 'R' ? [pcAt(l), pcAt(f)] : [pcAt(f), pcAt(l)];
+      return (up - low + 120) % 12;
+    };
+    const onsets = (ns: typeof notes) => [...new Set([...ns.map((n) => n.beat), ...ns.map((n) => n.beat + delay)])].sort((a, b) => a - b);
+    /** Rule breaks caused by adding note `cand` (the follower's copies of earlier notes are known). */
+    const check = (cand: { d: number; beat: number; dur: number }, prevD: number | undefined, isLast: boolean) => {
+      const ns = [...notes, cand];
+      const until = isLast ? finalBeat + 4 + delay : cand.beat + cand.dur;
+      const times = onsets(ns).filter((t) => t >= cand.beat - EPS && t < until - EPS);
+      let bad = 0;
+      let soft = 0;
+      for (const t of times) {
+        const l = leadAt(t, ns);
+        const f = folAt(t, ns);
+        if (l === undefined || f === undefined) continue;
+        const iv = vertical(l, f);
+        const strong = Math.abs(t - Math.round(t)) < EPS && Math.round(t) % 2 === 0;
+        if (!CONSONANT.has(iv)) {
+          if (strong) bad++;
+          else if (prevD !== undefined && Math.abs(cand.d - prevD) > 1 && t === cand.beat) soft++;
+        }
+        // Parallel perfect intervals: the previous vertical, both voices moving.
+        const prevT = onsets(ns).filter((x) => x < t - EPS).pop();
+        if (prevT !== undefined) {
+          const l0 = leadAt(prevT, ns);
+          const f0 = folAt(prevT, ns);
+          if (l0 !== undefined && f0 !== undefined && l0 !== l && f0 !== f && PERFECT.has(iv) && vertical(l0, f0) === iv) bad++;
+        }
+      }
+      return { bad, soft };
+    };
+    for (let k = 0; k < rhythm.length; k++) {
+      const r = rhythm[k];
+      const isLast = k === rhythm.length - 1;
+      const prev = notes.length ? notes[notes.length - 1].d : undefined;
+      let cands: { d: number; w: number }[];
+      if (isLast) cands = [{ d: 0, w: 1 }];
+      else if (prev === undefined) cands = [0, 2, 4].map((d) => ({ d, w: 1 }));
+      else {
+        if (rng() < 0.25) dir = -dir;
+        cands = [];
+        for (const [size, w] of [[1, 6], [2, 2], [0, 1], [3, 0.5]] as const)
+          for (const sg of size === 0 ? [0] : [1, -1]) {
+            const d = prev + sg * size;
+            if (d < 0 || d > 4) continue;
+            // Keep the final tonic reachable by steps of at most 2.
+            if (Math.abs(d) > (rhythm.length - 1 - k) * 2) continue;
+            cands.push({ d, w: w * (sg === dir || size === 0 ? 2 : 1) });
+          }
+      }
+      const scored = cands.map((c) => ({ ...c, ...check({ d: c.d, beat: r.beat, dur: r.dur }, prev, isLast) }));
+      const ok = scored.filter((c) => c.bad === 0);
+      const pool = ok.length ? ok : scored.filter((c) => c.bad === Math.min(...scored.map((x) => x.bad)));
+      const ws = pool.map((c) => c.w / (1 + 3 * c.soft));
+      let x = rng() * ws.reduce((a, b) => a + b, 0);
+      let choice = pool[pool.length - 1];
+      for (let i = 0; i < pool.length; i++) {
+        x -= ws[i];
+        if (x <= 0) {
+          choice = pool[i];
+          break;
+        }
+      }
+      cost += choice.bad * 10 + choice.soft;
+      if (prev !== undefined && choice.d !== prev) dir = Math.sign(choice.d - prev);
+      notes.push({ d: choice.d, beat: r.beat, dur: r.dur });
+    }
+    if (cost < bestCost) {
+      best = notes;
+      bestCost = cost;
+    }
+  }
+  return best!;
+}
+
 const seeded = (seed: number) => {
   let s = seed >>> 0;
   return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -120,32 +229,8 @@ export const canon: Family<CanonP> = {
     // In Lydian the fifth below the tonic is the raised fourth (a tritone): imitate at the octave there.
     const interval = p.mode === 'lydian' ? 'octave' : p.interval;
     const shift = interval === 'fifth' ? -4 : 0;
-    // Of a few candidate tunes, take the one whose two voices clash least on the strong beats
-    // (seconds, sevenths and tritones against the imitation): still a canon, but one that sounds.
     const pcAt = (d: number) => midiOf(modal(p.key, p.mode, d, 4)) % 12;
-    const clashes = (m: ReturnType<typeof tune>) => {
-      const at = (notes: { d: number; beat: number; dur: number }[], b: number) => notes.find((n) => n.beat <= b + 1e-6 && b < n.beat + n.dur - 1e-6);
-      const fol = m.map((n) => ({ ...n, d: n.d + shift, beat: n.beat + p.delay }));
-      let bad = 0;
-      for (let b = p.delay; b < M * 4; b += 2) {
-        const x = at(m, b);
-        const y = at(fol, b);
-        if (!x || !y) continue;
-        const iv = (pcAt(x.d) - pcAt(y.d) + 12) % 12;
-        if ([1, 2, 6, 10, 11].includes(iv)) bad += b % 4 === 0 ? 2 : 1;
-      }
-      return bad;
-    };
-    let mel = tune(rng, p.tier, M, 0, 4, 0);
-    let best = clashes(mel);
-    for (let k = 0; k < 7 && best > 0; k++) {
-      const m = tune(rng, p.tier, M, 0, 4, 0);
-      const c = clashes(m);
-      if (c < best) {
-        mel = m;
-        best = c;
-      }
-    }
+    const mel = canonTune(rng, p.tier, M, p.delay, (d) => (p.leader === 'R' ? d + shift : d - shift), p.leader, pcAt);
     const oct = rhOctave(p.key, p.mode);
     // Leader in its five-finger position from the tonic; follower an octave lower/higher or a fifth below.
     const lead = p.leader;
@@ -221,7 +306,10 @@ export const mirror: Family<MirrorP> = {
       seq.add('R', modal(p.key, p.mode, n.d, oct), n.beat, n.dur, { finger: n.d + 1 });
       // Contrary: the left thumb starts on the tonic an octave lower and mirrors the right hand,
       // so both hands use the same finger numbers. Parallel: same notes an octave lower.
-      seq.add('L', modal(p.key, p.mode, contrary ? -n.d : n.d, oct - 1), n.beat, n.dur, { finger: contrary ? n.d + 1 : 5 - n.d });
+      // Alternate: the left hand keeps one five-finger position below its thumb on the tonic, so the
+      // parallel phrases sound a twelfth lower (thumb on the 5th, 5 on the tonic) and no shift is needed.
+      const ld = contrary ? -n.d : p.motion === 'alternate' ? n.d - 4 : n.d;
+      seq.add('L', modal(p.key, p.mode, ld, oct - 1), n.beat, n.dur, { finger: contrary ? n.d + 1 : 5 - n.d });
     });
     const name = { parallel: 'parallel motion', contrary: 'contrary motion (mirror)', alternate: 'parallel and mirror phrases' }[p.motion];
     return {
@@ -230,7 +318,9 @@ export const mirror: Family<MirrorP> = {
       instructions:
         p.motion === 'parallel'
           ? 'Both hands play the same tune an octave apart. The finger numbers differ (thumbs are on opposite ends): let the notes, not the fingers, lead.'
-          : 'Contrary motion: the hands move away from and towards each other, with the same finger numbers in both hands. Feel the symmetry.',
+          : p.motion === 'alternate'
+            ? 'The left hand stays in one position. Phrases 1 and 3 run parallel, a twelfth lower (different finger numbers); phrases 2 and 4 mirror the right hand, with the same finger numbers.'
+            : 'Contrary motion: the hands move away from and towards each other, with the same finger numbers in both hands. Feel the symmetry.',
       params: { mode: p.mode, motion: p.motion, tier: p.tier, bars: p.bars, seed: p.seed },
       key: p.key,
       beatsPerBar: 4,

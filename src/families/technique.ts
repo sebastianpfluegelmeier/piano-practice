@@ -337,8 +337,22 @@ export const thumbUnder: Family<ThumbP> = {
       }
     }
     const last = i * d;
-    if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', rs, 4), last, total - last, { finger: 1 });
-    if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', ls, 3), last, total - last, { finger: 1 });
+    // Back on the start note; when that is not the tonic, a short start note then the nearest tonic.
+    let tonicAt = Math.ceil(last - 1e-9);
+    if (tonicAt - last < 1e-9) tonicAt += 1;
+    if (tonicAt >= total) tonicAt = last + 0.5;
+    const close = (hand: 'R' | 'L', s0: number, oct: number) => {
+      if (s0 === 0) return seq.add(hand, deg(p.key, 'major', 0, oct), last, total - last, { finger: 1 });
+      seq.add(hand, deg(p.key, 'major', s0, oct), last, tonicAt - last, { finger: 1 });
+      // The tonic within reach of the thumb: away from it (the hand opens, finger 1 + distance) if at
+      // most four steps, else a step or two back towards it with finger 3 crossing over.
+      const away = hand === 'R' ? Math.ceil(s0 / 7) * 7 : Math.floor(s0 / 7) * 7;
+      const back = hand === 'R' ? Math.floor(s0 / 7) * 7 : Math.ceil(s0 / 7) * 7;
+      const t = Math.abs(away - s0) <= 4 ? away : back;
+      seq.add(hand, deg(p.key, 'major', t, oct), tonicAt, total - tonicAt, { finger: t === away ? 1 + Math.abs(t - s0) : 3 });
+    };
+    if (p.hands !== 'L') close('R', rs, 4);
+    if (p.hands !== 'R') close('L', ls, 3);
     const from = (s0: number, oct: number) => pitchName(deg(p.key, 'major', s0, oct));
     const starts = [
       p.hands !== 'L' && rs !== 0 ? `${p.hands === 'contrary' ? 'RH ' : ''}from ${from(rs, 4)}` : '',
@@ -593,9 +607,11 @@ export const trill: Family<TrillP> = {
         if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', dg, 4), beat, dd, { finger: fR[x % 2], tuplet: tupR });
         if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', dg, 3), beat, dd, { finger: fL[x % 2], tuplet: tupL });
       }
-      const stop = i === steps.length - 1 ? total - (b0 + burstBeats) : 1;
-      if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', low, 4), b0 + burstBeats, stop, { finger: fR[0] });
-      if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', low, 3), b0 + burstBeats, stop, { finger: fL[0] });
+      // Each burst stops on its lower note; the last one closes on the tonic.
+      const final = i === steps.length - 1;
+      const stop = final ? total - (b0 + burstBeats) : 1;
+      if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', final ? 0 : low, 4), b0 + burstBeats, stop, { finger: final ? 1 : fR[0] });
+      if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', final ? 0 : low, 3), b0 + burstBeats, stop, { finger: final ? 5 : fL[0] });
     });
     return {
       title: `Trill fingers ${fR.join('-')}`,
@@ -621,7 +637,7 @@ export const rotation: Family<RotP> = {
   id: 'rotation',
   name: 'Rotation',
   category: 'Technique',
-  blurb: 'Hold one note, repeat another three times by rotating the wrist.',
+  blurb: 'Forearm rotation: two notes a third, fourth or more apart, alternated like a slow tremolo.',
   sample(ctx) {
     return {
       key: sampleKey(ctx),
@@ -629,7 +645,7 @@ export const rotation: Family<RotP> = {
       hands: pick(ctx.rng, ['R', 'L', 'parallel'] as const),
     };
   },
-  structural: (p) => 1.0 + { 1: 0, 2: 0.2, 3: 0.4, 4: 0.5 }[p.interval] + { R: 0, L: 0.2, parallel: 0.7 }[p.hands] + keyDifficulty(p.key) * 0.5,
+  structural: (p) => 1.0 + { 1: 0, 2: 0.2, 3: 0.4, 4: 0.6 }[p.interval] + { R: 0, L: 0.2, parallel: 0.7 }[p.hands] + keyDifficulty(p.key) * 0.5,
   density: () => 2,
   tempo: { ref: 2.5, slope: 1.4, min: 40, max: 160 },
   maxReps: 1,
@@ -640,32 +656,30 @@ export const rotation: Family<RotP> = {
     for (let i = 4; i - p.interval >= 0; i--) pairs.push([i, i - p.interval]);
     const once = [...pairs];
     while (pairs.length + once.length <= 8) pairs.push(...once);
-    pairs.forEach(([h, r], i) => {
-      const b0 = i * 2;
-      for (const [hand, oct] of [['R', 4], ['L', 3]] as const) {
-        if (hand === 'R' && p.hands === 'L') continue;
-        if (hand === 'L' && p.hands === 'R') continue;
-        const fh = hand === 'R' ? h + 1 : 5 - h;
-        const fr = hand === 'R' ? r + 1 : 5 - r;
-        // The upper part is written stems up (voice 0), the lower one stems down: the voices never cross.
-        const heldUp = h > r;
-        seq.add(hand, deg(p.key, 'major', h, oct), b0, 2, { voice: heldUp ? 0 : 1, hold: true, finger: fh });
-        for (let x = 1; x <= 3; x++) seq.add(hand, deg(p.key, 'major', r, oct), b0 + x * 0.5, 0.5, { voice: heldUp ? 1 : 0, finger: fr });
-      }
-    });
-    // Pad to 2, 4 or 8 bars with a held tonic.
+    // Each pair alternates in eighths, starting on its first note: a-b-a-b. The pairs climb the five-finger
+    // position and come back, so the last pair ends on the tonic, which is held to the end.
     const used = pairs.length * 2;
     let bars = 1;
     while (bars * BPB < used) bars *= 2;
     const total = bars * BPB;
-    if (total - used >= 1) {
-      if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', 0, 4), used, total - used, { finger: 1 });
-      if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', 0, 3), used, total - used, { finger: 5 });
-    }
+    pairs.forEach(([a, b], i) => {
+      const b0 = i * 2;
+      for (const [hand, oct] of [['R', 4], ['L', 3]] as const) {
+        if (hand === 'R' && p.hands === 'L') continue;
+        if (hand === 'L' && p.hands === 'R') continue;
+        const fing = (d: number) => (hand === 'R' ? d + 1 : 5 - d);
+        for (let x = 0; x < 4; x++) {
+          const d = x % 2 === 0 ? a : b;
+          const at = b0 + x * 0.5;
+          if (i === pairs.length - 1 && x === 3) seq.chordLong(hand, [deg(p.key, 'major', d, oct)], at, total - at, BPB, { finger: fing(d) });
+          else seq.add(hand, deg(p.key, 'major', d, oct), at, 0.5, { finger: fing(d) });
+        }
+      }
+    });
     return {
       title: 'Wrist rotation',
       subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · ${['', 'seconds', 'thirds', 'fourths', 'fifths'][p.interval]}`,
-      instructions: 'Hold the long note down. Play the repeated note three times by rotating the forearm, not by lifting the finger.',
+      instructions: 'Alternate the two notes by turning the forearm, like turning a door key: the fingers stay close to the keys and hardly lift. Loose wrist, even eighths.',
       params: { interval: p.interval, hands: p.hands },
       key: p.key,
       beatsPerBar: BPB,
@@ -701,12 +715,14 @@ export const independence: Family<IndP> = {
     const n = p.rhythm === 16 ? 15 : 7;
     const d = p.rhythm === 16 ? 0.25 : 0.5;
     // Hold each finger in turn, up and back down: 8 bars.
-    const order = [0, 1, 2, 3, 4, 3, 2, 1];
+    // The last bar holds the tonic while the others play towards the 3rd or 5th: it closes on the tonic chord.
+    const order = [1, 2, 3, 4, 3, 2, 1, 0];
     order.forEach((f, bar) => {
       const others = [0, 1, 2, 3, 4].filter((x) => x !== f);
       const zig: number[] = [];
-      let idx = 0;
-      let dir = 1;
+      // Start at the bottom, or at the top when the thumb holds (so the bar ends on the 3rd or 5th).
+      let idx = f === 0 ? 3 : 0;
+      let dir = f === 0 ? -1 : 1;
       for (let x = 0; x < n; x++) {
         zig.push(others[idx]);
         if (idx + dir > 3 || idx + dir < 0) dir = -dir;

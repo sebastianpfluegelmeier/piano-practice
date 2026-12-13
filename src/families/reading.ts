@@ -1,7 +1,8 @@
 import { pick, weighted, type Rng } from '../rng';
 import { keyDifficulty, keyLabel, scaleDegree, type Key, LETTERS } from '../theory';
 import { type Family, Seq, sampleKey } from './common';
-import { rhythmLine } from './rhythm';
+import { rhythmForm } from './rhythm';
+import { motifMelody } from '../melody';
 
 /**
  * Sight-reading: a new tune every run, revealed one bar ahead while playing (see main.ts).
@@ -46,7 +47,8 @@ const PROGS: number[][] = [
 const RHYTHM_DENSITY = [0.8, 1.4, 1.8];
 
 function line(rng: Rng, key: Key, lo: number, hi: number, motion: number, tier: number, bars: number, prog: number[], endOnTonic: boolean) {
-  const rhythm = rhythmLine(rng, tier, bars, 4, tier === 0);
+  // Phrase-shaped rhythm (bars 1, 2 and 4 of each phrase alike, bar 3 different), as in real tunes.
+  const rhythm = rhythmForm(rng, tier, bars, 4, tier === 0);
   const tonicLetter = key.tonic.letter;
   const degOf = (d: number) => (((d - tonicLetter) % 7) + 7) % 7;
   const maxStep = motion === 0 ? 1 : motion === 1 ? 2 : 7;
@@ -61,7 +63,6 @@ function line(rng: Rng, key: Key, lo: number, hi: number, motion: number, tier: 
   const starts: number[] = [];
   for (let x = lo; x <= hi; x++) if ([0, 2, 4].includes(degOf(x))) starts.push(x);
   let cur = starts.length ? starts.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] : mid;
-  let dir = rng() < 0.5 ? 1 : -1;
   // Leaps of a tritone (and augmented 2nds in no major scale) are avoided: the 4th–7th degree pair.
   const tritone = (a: number, b: number) => {
     const da = degOf(a), db = degOf(b);
@@ -77,42 +78,25 @@ function line(rng: Rng, key: Key, lo: number, hi: number, motion: number, tier: 
       break;
     }
   }
-  const out: { d: number; beat: number; dur: number }[] = [];
-  rhythm.forEach((n, k) => {
-    const bar = Math.floor(n.off / 4);
-    const chord = prog[bar % prog.length];
-    const tones = [chord, chord + 2, chord + 4].map((x) => x % 7);
-    const strong = Math.abs(n.off % 2) < 1e-6;
-    const last = k === rhythm.length - 1;
-    let next: number;
-    if (k === 0) next = cur;
-    else {
-      const size = weighted(rng, steps);
-      if (rng() < 0.3) dir = -dir; // change direction now and then: a melody, not a scale
-      next = cur + dir * size;
-      // On strong beats prefer a chord tone within reach.
-      if (strong) {
-        const opts = [-maxStep, -1, 0, 1, maxStep]
-          .flatMap((o) => Array.from({ length: Math.abs(o) + 1 }, (_, i) => cur + Math.sign(o) * i))
-          .filter((x, i, a) => a.indexOf(x) === i && x >= lo && x <= hi && Math.abs(x - cur) <= maxStep && tones.includes(degOf(x)));
-        if (opts.length) next = opts.sort((a, b) => Math.abs(a - next) - Math.abs(b - next))[0];
-      }
-    }
-    if (next > hi) next = cur - Math.min(maxStep, next - hi);
-    if (next < lo) next = cur + Math.min(maxStep, lo - next);
-    next = Math.max(lo, Math.min(hi, next));
-    if (k > 0 && tritone(cur, next)) next += next > cur ? -1 : 1;
-    if (endOnTonic && k > 0) {
-      // Keep the final note reachable in the allowed step sizes, and land on it.
-      const rem = rhythm.length - 1 - k;
-      if (last) next = goal;
-      else if (Math.abs(goal - next) > rem * maxStep) next = cur + Math.sign(goal - cur) * Math.min(maxStep, Math.abs(goal - cur));
-    }
-    if (next > cur) dir = 1;
-    else if (next < cur) dir = -1;
-    cur = next;
-    out.push({ d: cur, beat: n.off, dur: n.dur });
+  // A motif, its sequence over the next chord, a contrasting bar and a cadence (see melody.ts).
+  const pos = motifMelody({
+    rng,
+    rhythm,
+    bpb: 4,
+    lo,
+    hi,
+    start: cur,
+    goal: endOnTonic ? goal : cur,
+    goalInRhythm: endOnTonic,
+    maxStep,
+    steps,
+    chordTone: (x, bar) => {
+      const chord = prog[bar % prog.length];
+      return [chord, chord + 2, chord + 4].map((t) => t % 7).includes(degOf(x));
+    },
+    bad: tritone,
   });
+  const out = rhythm.map((n, k) => ({ d: pos[k], beat: n.off, dur: n.dur }));
   return out;
 }
 
