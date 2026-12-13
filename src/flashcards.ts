@@ -206,6 +206,7 @@ export function cardExercise(c: Card): Exercise {
     beatsPerBar: 4,
     timeSig: '', // no time signature: there is no rhythm
     exact: true,
+    grandStaff: true,
     bpm: 60,
     totalBeats: 4,
     events: [{ pitch: c.pitch, midi: c.midi, hand, voice: 0, beat: 0, dur: 4 }],

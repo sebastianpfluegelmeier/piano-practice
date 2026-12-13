@@ -72,6 +72,8 @@ export interface Exercise {
   clefs?: Partial<Record<Hand, 'treble' | 'bass'>>;
   /** Clef per bar and hand (real pieces with clef changes); overrides `clefs`. */
   barClefs?: Partial<Record<Hand, ('treble' | 'bass')[]>>;
+  /** Always draw both staves, even when one hand has no notes (note flashcards). */
+  grandStaff?: boolean;
   /** Keep the length as it is (real pieces): no padding to 1, 2, 4 or 8 bars. */
   exact?: boolean;
   bpm: number;

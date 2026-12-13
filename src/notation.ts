@@ -341,7 +341,7 @@ function plan(full: Exercise, width: number, tight = false) {
   const bpb = ex.beatsPerBar;
   const bars = Math.round(ex.totalBeats / bpb);
   const clefAt = (h: Hand, m: number): 'treble' | 'bass' => ex.barClefs?.[h]?.[m] ?? ex.clefs?.[h] ?? (h === 'R' ? 'treble' : 'bass');
-  const hands: Hand[] = ex.slots ? ['R', 'L'] : (['R', 'L'] as Hand[]).filter((h) => ex.events.some((e) => e.hand === h));
+  const hands: Hand[] = ex.slots || ex.grandStaff ? ['R', 'L'] : (['R', 'L'] as Hand[]).filter((h) => ex.events.some((e) => e.hand === h));
   // Far above or below the staff, generated exercises are written an octave lower (8va, right hand)
   // or higher (8vb, left hand) for those bars; the notes played stay the same.
   const ottava = ottavaBars(ex, bars, bpb, clefAt);
@@ -594,7 +594,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
           const groups = laneGroups(list, v, m0, m1);
           let b: Built;
           if (!groups.length && v === 0) {
-            const n = ex.slots ? new GhostNote({ duration: 'w' }) : new StaveNote({ keys: [clef === 'treble' ? 'b/4' : 'd/3'], duration: 'wr', clef, alignCenter: true });
+            const n = ex.slots || ex.grandStaff ? new GhostNote({ duration: 'w' }) : new StaveNote({ keys: [clef === 'treble' ? 'b/4' : 'd/3'], duration: 'wr', clef, alignCenter: true });
             b = { notes: [n], beamable: [], tuplets: [], ties: [], owners: [], fingers: [] };
           } else {
             const low = has1 && v === 0 ? list.filter((x) => x.e.voice === 1 && x.e.beat < m1 - EPS && x.e.beat + x.e.dur > m0 + EPS) : [];

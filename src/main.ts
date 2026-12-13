@@ -66,7 +66,7 @@ let lastStep: Step | null = null;
 let selectedFamily: FamilyId | null = null;
 /** Note flashcards: the player's note set, and the round in progress. */
 let flash: FlashState;
-let fc: { card: Card; shownAt: number; answers: RoundAnswer[]; locked: boolean; intro: boolean; added: string[]; timer: number } | null = null;
+let fc: { card: Card; shownAt: number; answers: RoundAnswer[]; locked: boolean; intro: boolean; correcting: boolean; added: string[]; timer: number } | null = null;
 const isFlash = () => cur?.family.id === 'flashcards';
 
 // ---------------------------------------------------------------- views
@@ -1532,7 +1532,7 @@ function drawFlash() {
   }
   try {
     cur.rendered = renderScore(el, cardExercise(fc.card), 170, { fingers: false });
-    const h = Math.max(140, Math.min(wrap.clientHeight - 16, 380));
+    const h = Math.max(200, Math.min(wrap.clientHeight - 16, 480));
     cur.rendered.svg.style.height = `${h}px`;
     cur.rendered.svg.style.width = 'auto';
   } catch (err) {
@@ -1548,7 +1548,7 @@ function startFlash() {
   lastResult = null;
   lastStep = null;
   $('#results').hidden = true;
-  fc = { card: CARDS[0], shownAt: 0, answers: [], locked: true, intro: false, added: [], timer: 0 };
+  fc = { card: CARDS[0], shownAt: 0, answers: [], locked: true, intro: false, correcting: false, added: [], timer: 0 };
   mode = 'flash';
   syncButtons();
   showCard(nextCard(flash, rng));
@@ -1560,7 +1560,7 @@ function showCard(card: Card) {
   fc.intro = flash.fresh === card.id;
   drawFlash();
   kb.setHints(fc.intro ? [card.midi] : []);
-  feedback(fc.intro ? `New note: ${cardName(card)}. This is its key: press it.` : '');
+  if (fc.intro) feedback(`New note: ${cardName(card)}. This is its key: press it.`);
   updateLevelPanel();
   fc.shownAt = now();
   fc.locked = false;
@@ -1570,6 +1570,14 @@ function flashNote(m: number) {
   if (!fc || fc.locked) return;
   const card = fc.card;
   const ok = m === card.midi;
+  if (fc.correcting) {
+    // After a mistake the card waits until its key is pressed.
+    if (!ok) return kb.flash(m, 'bad');
+    fc.correcting = false;
+    kb.setHints([]);
+    if (fc.answers.length >= ROUND) return finishFlash(false);
+    return showCard(nextCard(flash, rng, card.id));
+  }
   if (fc.intro) {
     // A new note is shown with its key once; it counts from its next appearance.
     if (!ok) return feedback(`That is ${midiName(m)}. ${cardName(card)} is the marked key.`, 'error');
@@ -1578,7 +1586,7 @@ function flashNote(m: number) {
     kb.flash(m, 'good');
     fc.locked = true;
     void store.saveFlash(flash, uid());
-    fc.timer = window.setTimeout(() => fc && showCard(nextCard(flash, rng, card.id)), 450);
+    showCard(nextCard(flash, rng, card.id));
     return;
   }
   fc.locked = true;
@@ -1590,13 +1598,18 @@ function flashNote(m: number) {
   cur?.rendered?.els.get(0)?.classList.add(ok ? 'r-ok' : 'r-missed');
   kb.flash(m, ok ? 'good' : 'bad');
   if (!ok) kb.flash(card.midi, 'good');
-  feedback(ok ? `✓ ${(ms / 1000).toFixed(1)} s` : `✗ You pressed ${midiName(m)}; this is ${cardName(card)}. It comes back soon.`, ok ? 'success' : 'error');
-  const done = fc.answers.length >= ROUND;
-  fc.timer = window.setTimeout(() => {
-    if (!fc) return;
-    if (done) finishFlash(false);
-    else showCard(nextCard(flash, rng, card.id));
-  }, ok ? 380 : 1800);
+  if (!ok) {
+    // Stop here: the right key is marked and has to be pressed before the next card.
+    feedback(`✗ You pressed ${midiName(m)}; this is ${cardName(card)}. Press it to go on.`, 'error');
+    kb.setHints([card.midi]);
+    fc.correcting = true;
+    fc.locked = false;
+    return;
+  }
+  // Right: straight on to the next card, no waiting.
+  feedback(`✓ ${(ms / 1000).toFixed(1)} s`, 'success');
+  if (fc.answers.length >= ROUND) return finishFlash(false);
+  showCard(nextCard(flash, rng, card.id));
 }
 
 function endFlashRound() {
