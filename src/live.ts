@@ -2,7 +2,7 @@
 // hints (wrong, extra, early, late, missed, loud, soft, too short / too long); the score after the
 // run is the real verdict.
 
-import type { Exercise } from './types';
+import { isStruck, type Exercise } from './types';
 import { exerciseTolerance, lengthLimits } from './scoring';
 
 /** wrong: a key that isn't written here; extra: a written pitch played once too often (or far off its time). */
@@ -52,10 +52,10 @@ export class LiveJudge {
   constructor(private ex: Exercise) {
     this.beatMs = 60000 / ex.bpm;
     this.tol = exerciseTolerance(ex);
-    const onsets = ex.slots ? ex.slots.map((x) => x.beat) : ex.events.filter((e) => !e.tied).map((e) => e.beat);
+    const onsets = ex.slots ? ex.slots.map((x) => x.beat) : ex.events.filter(isStruck).map((e) => e.beat);
     this.lastOnset = Math.max(0, ...onsets) * this.beatMs;
     if (ex.slots) return;
-    const evs = ex.events.map((e, i) => ({ e, i })).filter((x) => !x.e.tied);
+    const evs = ex.events.map((e, i) => ({ e, i })).filter((x) => isStruck(x.e));
     for (const { e, i } of evs) {
       const t = e.beat * this.beatMs;
       // Window: up to half a beat (at least 200 ms), but less than half the way to the next

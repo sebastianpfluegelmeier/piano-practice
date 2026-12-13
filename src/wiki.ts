@@ -29,13 +29,14 @@ function keysInOrder(mode: 'major' | 'minor'): Key[] {
   return order.map((n) => all.find((k) => name(k) === n)).filter((k): k is Key => !!k);
 }
 
-function scaleCard(key: Key): string {
-  const { html, figs } = scaleFingeringHtml({ key, params: {}, events: [] } as unknown as Exercise);
+function scaleCard(key: Key, minor: 'harmonic' | 'melodic' = 'harmonic'): string {
+  const { html, figs } = scaleFingeringHtml({ key, params: { minor }, events: [] } as unknown as Exercise);
   if (!html) return '';
   // The intro sentence is the same for every key: said once above the cards.
   const body = html.replace(/^<p>Standard fingering for[^<]*<\/p>/, '');
-  return `<div class="wiki-card" id="scale-${key.mode}-${key.tonic.letter}-${key.tonic.acc}">
-    <h4>${keyLabel(key)}${key.mode === 'minor' ? ' (harmonic)' : ''}</h4>
+  const id = `scale-${key.mode}-${key.tonic.letter}-${key.tonic.acc}${minor === 'melodic' ? '-mel' : ''}`;
+  return `<div class="wiki-card" id="${id}">
+    <h4>${keyLabel(key)}${key.mode === 'minor' ? ` (${minor})` : ''}</h4>
     ${body}
     <details><summary>Show on the keyboard</summary><div class="wiki-figs">${figs.join('')}</div></details>
   </div>`;
@@ -57,14 +58,16 @@ function scaleArticle(): string {
     '<b>F major</b> and F minor: RH 1-2-3-4-1-2-3-4 (the 4th finger plays B♭ / A♭, not the thumb), LH like C major.',
     '<b>Flat keys (B♭, E♭, A♭, D♭, G♭/F♯):</b> start with a long finger on the black tonic; the thumbs go on the white keys C and F (or the white keys that occur). Find where the thumbs go first, then the rest falls into place.',
   ]);
-  const major = keysInOrder('major').map(scaleCard).join('');
-  const minor = keysInOrder('minor').map(scaleCard).join('');
+  const major = keysInOrder('major').map((k) => scaleCard(k)).join('');
+  const minor = keysInOrder('minor').map((k) => scaleCard(k)).join('');
+  const melodic = keysInOrder('minor').map((k) => scaleCard(k, 'melodic')).join('');
   return `
-    <p class="g-what">How to play every major and harmonic minor scale: which finger goes where, where the thumb passes under and where a finger crosses over. The scale exercises use exactly these fingerings.</p>
+    <p class="g-what">How to play every major, harmonic minor and melodic minor scale: which finger goes where, where the thumb passes under and where a finger crosses over. The scale exercises use exactly these fingerings.</p>
     ${sec('The principles', principles)}
     ${sec('Patterns that repeat', groups)}
     ${sec('Major scales', `<p>One octave going up; going down uses the same fingers in reverse. Blue = thumb, orange = 4th finger.</p><div class="wiki-cards">${major}</div>`)}
-    ${sec('Harmonic minor scales', `<p>Natural and melodic minor scales usually use the same fingering as the harmonic minor of the same key (a few keys have variants; when in doubt, keep the thumbs on white keys).</p><div class="wiki-cards">${minor}</div>`)}`;
+    ${sec('Harmonic minor scales', `<p>The natural minor uses the same fingering as the harmonic minor of the same key, except G♯ minor in the left hand (3-2-1-3-2-1-4-3, so the thumb does not land on F♯).</p><div class="wiki-cards">${minor}</div>`)}
+    ${sec('Melodic minor scales', `<p>Up with the 6th and 7th raised, down as the natural minor. Mostly the harmonic minor fingering; F♯ and C♯ minor change the right hand going up, G♯ minor the left hand coming down, so no thumb lands on a black key.</p><div class="wiki-cards">${melodic}</div>`)}`;
 }
 
 function arpArticle(): string {

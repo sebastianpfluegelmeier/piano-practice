@@ -27,6 +27,11 @@ export interface NoteEvent {
   hold?: boolean; // key must stay down for the whole duration
   /** Continuation of the previous note across a barline (tied): not struck again, not scored. */
   tied?: boolean;
+  /**
+   * The same key as the other hand's note at this moment (contrary motion from the unison): written in
+   * this hand's staff too, but struck and scored once, as the other hand's note.
+   */
+  shared?: boolean;
   finger?: number;
   /** The finger is a suggestion (worked out by the app), not printed in the source. */
   fingerSuggested?: boolean;
@@ -134,3 +139,6 @@ export interface RunRecord {
   review?: boolean;
   user?: string; // player id; missing = the first player
 }
+
+/** Notes that are actually struck (not a tied continuation, not a unison shared with the other hand). */
+export const isStruck = (e: NoteEvent) => !e.tied && !e.shared;

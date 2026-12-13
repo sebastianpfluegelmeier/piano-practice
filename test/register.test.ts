@@ -10,6 +10,8 @@ it('generated exercises keep the left hand below about E4', () => {
       const p = f.sample({ rng: makeRng(s + 7), keyWeight: () => 1 });
       const ex = buildExercise(f, p, 80, s);
       const lh = ex.events.filter((e) => e.hand === 'L').map((e) => e.midi);
+      // Contrary motion from the unison starts both hands on one key by design.
+      if (ex.events.some((e) => e.shared)) continue;
       if (lh.length && Math.max(...lh) > 64 && Math.min(...lh) - 12 >= 33) high.push(`${f.id} ${Math.min(...lh)}-${Math.max(...lh)}`);
     }
   }
@@ -25,7 +27,7 @@ it('generated exercises: the hands never need the same key at the same time', as
       const ex = buildExercise(f, p, 80, s);
       const R = ex.events.filter((e) => e.hand === 'R');
       const L = ex.events.filter((e) => e.hand === 'L');
-      const bad = R.find((r) => L.some((l) => l.midi >= r.midi && l.beat < r.beat + r.dur - 1e-6 && r.beat < l.beat + l.dur - 1e-6));
+      const bad = R.find((r) => L.some((l) => !l.shared && l.midi >= r.midi && l.beat < r.beat + r.dur - 1e-6 && r.beat < l.beat + l.dur - 1e-6));
       if (bad) clash.push(`${f.id} ${JSON.stringify(p).slice(0, 80)}`);
     }
   }

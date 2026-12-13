@@ -4,7 +4,7 @@ import {
   type Key, type Pitch, type ScaleType, type IntervalName,
 } from '../theory';
 import { type Family, Seq, sampleKey, handsLabel } from './common';
-import { scaleFinger, arpFinger, arp7Finger, arpRoot } from '../fingering';
+import { scaleFinger, arpFinger, arp7Finger, arpRoot, type MelodicDir } from '../fingering';
 
 /** Pitch classes of the black keys. */
 const BLACK_PC = [1, 3, 6, 8, 10];
@@ -46,21 +46,34 @@ interface ScaleP {
   dyn: 'even' | 'cresc';
   sub: 0.5 | 1 | 2 | 4; // notes per beat (0.5 = half notes)
   basic?: boolean; // beginner: both hands between C3 and C5
+  minor?: 'harmonic' | 'melodic';
+}
+
+/** Direction of each step of a degree path: at a turning point, the way it continues. */
+function directions(path: number[]): MelodicDir[] {
+  return path.map((d, i) => {
+    const next = path.slice(i + 1).find((x) => x !== d);
+    if (next !== undefined) return next > d ? 'up' : 'down';
+    const prev = [...path.slice(0, i)].reverse().find((x) => x !== d);
+    return prev !== undefined && prev > d ? 'down' : 'up';
+  });
 }
 
 export const scale: Family<ScaleP> = {
   id: 'scale',
   name: 'Scales',
   category: 'Technique',
-  blurb: 'Major and harmonic minor scales, up to the Russian contrary-motion pattern.',
+  blurb: 'Major, harmonic and melodic minor scales, up to the Russian contrary-motion pattern.',
   sample(ctx) {
     const { rng } = ctx;
+    const key = sampleKey(ctx, ['major', 'minor']);
     const pattern = weighted(rng, [
       { item: 'R' as const, w: 2 }, { item: 'L' as const, w: 2 }, { item: 'parallel' as const, w: 3 },
       { item: 'contrary' as const, w: 2 }, { item: 'russian' as const, w: 2 },
     ]);
     return {
-      key: sampleKey(ctx, ['major', 'minor']),
+      key,
+      ...(key.mode === 'minor' ? { minor: rng() < 0.4 ? ('melodic' as const) : ('harmonic' as const) } : {}),
       pattern,
       octaves: pattern === 'russian' ? 1 : pick(rng, [1, 2] as const),
       art: rng() < 0.75 ? 'legato' : 'staccato',
@@ -70,7 +83,7 @@ export const scale: Family<ScaleP> = {
   },
   structural: (p) =>
     1.0 + ({ R: 0, L: 0.15, parallel: 0.8, contrary: 0.6, russian: 1.5 }[p.pattern]) +
-    (p.octaves - 1) * 0.4 + (p.key.mode === 'minor' ? 0.35 : 0) + (p.art === 'staccato' ? 0.4 : 0) +
+    (p.octaves - 1) * 0.4 + (p.key.mode === 'minor' ? (p.minor === 'melodic' ? 0.5 : 0.35) : 0) + (p.art === 'staccato' ? 0.4 : 0) +
     (p.dyn === 'cresc' ? 0.3 : 0) + keyDifficulty(p.key),
   density: (p) => p.sub,
   tempo: { ref: 3, slope: 1.6, min: 40, max: 200 },
@@ -121,8 +134,11 @@ export const scale: Family<ScaleP> = {
     // Octaves: parallel hands two octaves apart keeps notation readable. Two-octave runs on A, B♭ and B
     // start an octave lower (else the right hand climbs to B6 and the left hand ends three octaves away).
     const low = (O === 2 || p.pattern === 'russian') && p.pattern !== 'contrary' && pcOf(p.key.tonic) >= 9 ? 1 : 0;
-    const rhOct = 4 - low;
-    const lhOct = (!p.basic && (p.pattern === 'parallel' || p.pattern === 'russian') ? 2 : 3) - low;
+    // Contrary motion starts and ends on one key-note for both hands (the unison, as in exam
+    // syllabi): from middle C up to G, below it from A♭.
+    const unison = p.pattern === 'contrary' ? (pcOf(p.key.tonic) <= 7 ? 4 : 3) : 0;
+    const rhOct = unison || 4 - low;
+    const lhOct = unison || (!p.basic && (p.pattern === 'parallel' || p.pattern === 'russian') ? 2 : 3) - low;
     const seq = new Seq();
     const d = 1 / p.sub;
     const maxH = Math.max(...pairs.map(([r]) => Math.abs(r)));
@@ -133,28 +149,39 @@ export const scale: Family<ScaleP> = {
     const onsets = units.map((_, i) => units.slice(0, i).reduce((a, b) => a + b, 0) * d);
     const lastOnset = onsets[onsets.length - 1];
     const end = endBeat(lastOnset);
+    // Melodic minor: each hand reads its own direction (in contrary motion one goes up while the other comes down).
+    const melodic = p.key.mode === 'minor' && p.minor === 'melodic';
+    const rDir = directions(pairs.map(([r]) => r));
+    const lDir = directions(pairs.map(([, l]) => l));
+    const typeOf = (dir: MelodicDir): ScaleType => (melodic ? (dir === 'up' ? 'melodicMinor' : 'naturalMinor') : type);
+    const mel = (dir: MelodicDir) => (melodic ? dir : undefined);
     pairs.forEach(([r, l], i) => {
       const beat = onsets[i];
       const last = i === pairs.length - 1;
       const dur = last ? end - beat : units[i] * d;
       const level = p.dyn === 'cresc' ? 0.7 + 0.6 * (Math.abs(r) / maxH) : undefined;
       const opts = { art: (last ? 'normal' : p.art) as 'legato' | 'staccato' | 'normal', level };
-      if (p.pattern !== 'L') seq.add('R', deg(p.key, type, r, rhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'R', r, r === rMin, r === rMax) });
+      if (p.pattern !== 'L') seq.add('R', deg(p.key, typeOf(rDir[i]), r, rhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'R', r, r === rMin, r === rMax, mel(rDir[i])) });
       if (p.pattern !== 'R') {
-        seq.add('L', deg(p.key, type, l, lhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'L', l, l === lMin, l === lMax) });
+        // At the unison one key sounds for both hands: the right hand strikes it.
+        const shared = unison && l === 0 && r === 0 ? true : undefined;
+        seq.add('L', deg(p.key, typeOf(lDir[i]), l, lhOct), beat, dur, { ...opts, finger: scaleFinger(p.key, 'L', l, l === lMin, l === lMax, mel(lDir[i])), shared });
       }
     });
     const noteName = p.sub === 0.5 ? 'half notes' : p.sub === 1 ? 'quarter notes' : '';
     const patternName = { R: 'Right hand', L: 'Left hand', parallel: 'Hands together', contrary: 'Contrary motion', russian: 'Russian pattern' }[p.pattern];
     return {
-      title: `${p.key.mode === 'major' ? 'Major' : 'Harmonic minor'} scale`,
+      title: `${p.key.mode === 'major' ? 'Major' : melodic ? 'Melodic minor' : 'Harmonic minor'} scale`,
       subtitle: [keyLabel(p.key), patternName, p.pattern === 'russian' ? '' : `${O} octave${O > 1 ? 's' : ''}`, noteName, p.art === 'staccato' ? 'staccato' : '', p.dyn === 'cresc' ? 'cresc. / dim.' : '']
         .filter(Boolean).join(' · '),
       instructions:
-        p.pattern === 'russian'
+        (p.pattern === 'russian'
           ? 'Up in parallel, break apart in contrary motion at the midpoint, come back, continue up, then mirror it on the way down. Standard fingering.'
-          : 'Standard fingering, even tone and even time. Listen for bumps at the thumb crossings.',
-      params: { pattern: p.pattern, octaves: O, art: p.art, dyn: p.dyn, sub: p.sub, basic: !!p.basic },
+          : p.pattern === 'contrary'
+            ? 'Both hands start on the same key-note (one key, played once) and move apart, then come back to it. Standard fingering in each hand: the fingers mirror each other.'
+            : 'Standard fingering, even tone and even time. Listen for bumps at the thumb crossings.') +
+        (melodic ? ' Melodic minor: 6th and 7th raised going up, natural minor coming down.' : ''),
+      params: { pattern: p.pattern, octaves: O, art: p.art, dyn: p.dyn, sub: p.sub, basic: !!p.basic, minor: melodic ? 'melodic' : p.key.mode === 'minor' ? 'harmonic' : '' },
       key: p.key,
       beatsPerBar: BPB,
       totalBeats: end,
@@ -470,18 +497,18 @@ export const octaves: Family<OctP> = {
     return {
       key: sampleKey(ctx),
       hands: pick(ctx.rng, ['R', 'L', 'parallel'] as const),
-      octaves: 1,
+      octaves: pick(ctx.rng, [1, 2] as const),
       sub: pick(ctx.rng, [1, 2] as const),
     };
   },
-  structural: (p) => 1.8 + { R: 0, L: 0.15, parallel: 0.6 }[p.hands] + keyDifficulty(p.key),
+  structural: (p) => 1.8 + { R: 0, L: 0.15, parallel: 0.6 }[p.hands] + (p.octaves - 1) * 0.4 + keyDifficulty(p.key),
   density: (p) => p.sub,
   tempo: { ref: 2, slope: 1.6, min: 40, max: 180 },
   maxReps: 2,
   build(p) {
     const seq = new Seq();
-    // One octave: in octaves a two-octave scale spans three octaves of keys, far above the staff.
-    const n = 7;
+    // Two octaves in octaves span three octaves of keys: the top is written 8va.
+    const n = 7 * p.octaves;
     const steps: number[] = [];
     for (let i = 0; i <= n; i++) steps.push(i);
     for (let i = n - 1; i >= 0; i--) steps.push(i);
@@ -489,8 +516,10 @@ export const octaves: Family<OctP> = {
     const end = endBeat((steps.length - 1) * d);
     // Registers near the staves: high tonics start an octave lower (the right hand alone from G).
     const pc = pcOf(p.key.tonic);
-    const rhOct = pc >= 9 || (p.hands === 'R' && pc >= 7) ? 3 : 4;
-    const lhOct = pc >= 9 ? 1 : 2;
+    // Two octaves start an octave lower too (the top is written 8va): at most B6.
+    const rhOct = pc >= 9 || (p.hands === 'R' && pc >= 7) || p.octaves === 2 ? 3 : 4;
+    // Two octaves in the left hand start low (written 8vb) so the top stays in the bass staff.
+    const lhOct = pc >= 9 || p.octaves === 2 ? 1 : 2;
     const outer = (x: Pitch) => (BLACK_PC.includes(pcOf(x)) ? 4 : 5);
     steps.forEach((s, i) => {
       const beat = i * d;
@@ -510,7 +539,7 @@ export const octaves: Family<OctP> = {
     });
     return {
       title: 'Octave scale',
-      subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · ${p.sub === 2 ? 'eighths' : 'quarters'}`,
+      subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · ${p.octaves} oct. · ${p.sub === 2 ? 'eighths' : 'quarters'}`,
       instructions: 'Thumb and 5 (or 4 on black keys) fixed in shape; the wrist moves the hand. Both notes of each octave together.',
       params: { hands: p.hands, octaves: p.octaves, sub: p.sub },
       key: p.key,

@@ -48,7 +48,8 @@ function handsClash(events: NoteEvent[]): boolean {
 
 function handRegisters(events: NoteEvent[]): NoteEvent[] {
   const lh = events.filter((e) => e.hand === 'L').map((e) => e.midi);
-  if (!lh.length) return events;
+  // No left hand, or hands that share a key on purpose (contrary motion from the unison): as built.
+  if (!lh.length || events.some((e) => e.shared)) return events;
   let shift = 0;
   const hi = Math.max(...lh);
   const lo = Math.min(...lh);

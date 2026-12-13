@@ -342,7 +342,15 @@ function plan(full: Exercise, width: number, tight = false) {
   const bars = Math.round(ex.totalBeats / bpb);
   const clefAt = (h: Hand, m: number): 'treble' | 'bass' => ex.barClefs?.[h]?.[m] ?? ex.clefs?.[h] ?? (h === 'R' ? 'treble' : 'bass');
   const hands: Hand[] = ex.slots ? ['R', 'L'] : (['R', 'L'] as Hand[]).filter((h) => ex.events.some((e) => e.hand === h));
-  const indexed = ex.events.map((e, i) => ({ e, i }));
+  // Far above or below the staff, generated exercises are written an octave lower (8va, right hand)
+  // or higher (8vb, left hand) for those bars; the notes played stay the same.
+  const ottava = ottavaBars(ex, bars, bpb, clefAt);
+  const shown = (e: NoteEvent): NoteEvent => {
+    const m = Math.floor(e.beat / bpb + 1e-6);
+    const d = e.hand === 'R' && ottava.R.has(m) ? -1 : e.hand === 'L' && ottava.L.has(m) ? 1 : 0;
+    return d ? { ...e, pitch: { ...e.pitch, octave: e.pitch.octave + d } } : e;
+  };
+  const indexed = ex.events.map((e, i) => ({ e: shown(e), i }));
   const R = indexed.filter((x) => x.e.hand === 'R');
   const L = indexed.filter((x) => x.e.hand === 'L');
 
@@ -365,13 +373,15 @@ function plan(full: Exercise, width: number, tight = false) {
   };
   const romanPad = ex.labels?.some((l) => l.roman) ? 14 : 0;
   /** Vertical layout of one system from the notes in it: ledger room above, between and below the staves. */
-  const geometry = (rs: typeof R, ls: typeof L) => {
+  const geometry = (rs: typeof R, ls: typeof L, ms: number[]) => {
     const top = hands[0] === 'R' ? rs : ls;
     const bottom = hands[hands.length - 1] === 'R' ? rs : ls;
-    const topPad = 30 + (top.length ? led(hi(top) - 38) : 0) + labelPad + 12 * stack(top, 0);
+    const up8 = hands.includes('R') && ms.some((m) => ottava.R.has(m)) ? 16 : 0;
+    const down8 = hands.includes('L') && ms.some((m) => ottava.L.has(m)) ? 16 : 0;
+    const topPad = 30 + (top.length ? led(hi(top) - 38) : 0) + labelPad + 12 * stack(top, 0) + up8;
     const midGap = 64 + (rs.length ? led(30 - lo(rs)) : 0) + (ls.length ? led(hi(ls) - 38) : 0);
     const fb = stack(bottom, hands.length === 2 ? 0 : 1);
-    const botPad = 30 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad + 12 * Math.max(0, fb - 1) + (romanPad && fb ? 14 : 0);
+    const botPad = 30 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad + 12 * Math.max(0, fb - 1) + (romanPad && fb ? 14 : 0) + down8;
     return { topPad, midGap, height: topPad + staffH + (hands.length === 2 ? midGap + staffH : 0) + botPad };
   };
 
@@ -395,12 +405,46 @@ function plan(full: Exercise, width: number, tight = false) {
   const inBars = (list: typeof R, ms: number[]) => list.filter((x) => x.e.beat >= ms[0] * bpb - EPS && x.e.beat < (ms[ms.length - 1] + 1) * bpb - EPS);
   let y = 0;
   const geo = systems.map((ms) => {
-    const g = { ...geometry(inBars(R, ms), inBars(L, ms)), top: y };
+    const g = { ...geometry(inBars(R, ms), inBars(L, ms), ms), top: y };
     y += g.height;
     return g;
   });
   const totalH = y + 10;
-  return { ex, reps, bpb, bars, clefAt, hands, R, L, staffH, geo, barWidth, headW, left, usable, systems, totalH };
+  return { ex, reps, bpb, bars, clefAt, hands, R, L, staffH, geo, barWidth, headW, left, usable, systems, totalH, ottava, labelPad, romanPad };
+}
+
+/**
+ * Bars a hand writes an octave away (generated exercises only; real pieces keep their own notation):
+ * the right hand when it climbs three ledger lines above the staff (E6 in the treble clef), the left
+ * hand three below (A1 in the bass clef), as long as the rest of the bar still fits near the staff.
+ * Neighbouring bars that are nearly as far out join in, so the sign does not flicker on and off.
+ */
+function ottavaBars(ex: Exercise, bars: number, bpb: number, clefAt: (h: Hand, m: number) => 'treble' | 'bass'): { R: Set<number>; L: Set<number> } {
+  const out = { R: new Set<number>(), L: new Set<number>() };
+  if (ex.exact) return out;
+  for (const h of ['R', 'L'] as Hand[]) {
+    // Height on the staff in treble-clef steps: the staff spans 30 (bottom line) to 38 (top line).
+    const range = (m: number) => {
+      const xs = ex.events.filter((e) => e.hand === h && Math.floor(e.beat / bpb + 1e-6) === m).map((e) => diatonic(e) + (clefAt(h, m) === 'bass' ? 12 : 0));
+      return xs.length ? [Math.min(...xs), Math.max(...xs)] : null;
+    };
+    // Ledger lines needed at the worse end, with the bar written d steps away.
+    const ledgers = (r: number[], d: number) => Math.max(0, r[1] + d - 38, 30 - (r[0] + d)) / 2;
+    const far = (m: number, edge: number) => {
+      const r = range(m);
+      if (!r) return false;
+      const d = h === 'R' ? -7 : 7;
+      const out = h === 'R' ? r[1] >= edge : r[0] <= 68 - edge;
+      // Worth the bracket only when it saves at least one ledger line at the worse end.
+      return out && ledgers(r, d) <= ledgers(r, 0) - 1;
+    };
+    const set = h === 'R' ? out.R : out.L;
+    for (let m = 0; m < bars; m++) if (far(m, 44)) set.add(m);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let m = 0; m < bars; m++) if (!set.has(m) && (set.has(m - 1) || set.has(m + 1)) && far(m, 42)) set.add(m);
+    }
+  }
+  return out;
 }
 
 /** Height of the score drawn at `width` (same units as the width). */
@@ -424,7 +468,9 @@ export function scoreLayout(full: Exercise, width: number, tight = false, finger
 export function renderScore(container: HTMLElement, full: Exercise, width: number, opts: { fingers?: boolean; tight?: boolean } = {}): Rendered {
   meterMode = !!full.meter;
   showFingers = opts.fingers ?? true;
-  const { ex, reps, bpb, bars, clefAt, hands, R, L, staffH, geo, barWidth, headW, left, usable, systems, totalH } = plan(full, width, opts.tight);
+  const { ex, reps, bpb, bars, clefAt, hands, R, L, staffH, geo, barWidth, headW, left, usable, systems, totalH, ottava, labelPad, romanPad } = plan(full, width, opts.tight);
+  /** Bars written an octave away, as drawn: for the 8va / 8vb brackets. */
+  const ottavaDrawn: { sys: number; h: Hand; m: number; x0: number; x1: number }[] = [];
   container.innerHTML = '';
 
   const renderer = new Renderer(container as HTMLDivElement, Renderer.Backends.SVG);
@@ -513,6 +559,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       const staves: Partial<Record<Hand, Stave>> = {};
       for (const h of hands) {
         const st = new Stave(x, h === 'R' || hands.length === 1 ? y0 : yB, w, { spaceAboveStaffLn: 0, spaceBelowStaffLn: 0 });
+        if (h === 'R' ? ottava.R.has(m) : ottava.L.has(m)) ottavaDrawn.push({ sys: si, h, m, x0: x + (mi === 0 ? headW : 0), x1: x + w });
         const clef = clefAt(h, m);
         // A clef change inside a system: a small clef at the start of the bar.
         if (mi > 0 && m > 0 && clefAt(h, m - 1) !== clef) st.addClef(clef, 'small');
@@ -672,6 +719,31 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       r.textContent = l.roman;
       svg.appendChild(r);
     }
+  }
+  // 8va above the right hand, 8vb below the left hand: one bracket per run of bars in a line.
+  const runs: { sys: number; h: Hand; x0: number; x1: number }[] = [];
+  for (const o of ottavaDrawn) {
+    const lastRun = runs[runs.length - 1];
+    const prev = ottavaDrawn[ottavaDrawn.indexOf(o) - 1];
+    if (lastRun && prev && prev.sys === o.sys && prev.h === o.h && prev.m === o.m - 1 && lastRun.h === o.h) lastRun.x1 = o.x1;
+    else runs.push({ sys: o.sys, h: o.h, x0: o.x0, x1: o.x1 });
+  }
+  for (const r of runs) {
+    const g = geo[r.sys];
+    const up = r.h === 'R';
+    const y = up ? g.top + labelPad + 14 : g.top + g.height - romanPad - 8;
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', String(r.x0 + 2));
+    t.setAttribute('y', String(y + 4));
+    t.setAttribute('class', 'ottava');
+    t.textContent = up ? '8va' : '8vb';
+    svg.appendChild(t);
+    const line = document.createElementNS(NS, 'path');
+    const xEnd = r.x1 - 6;
+    const hook = up ? 7 : -7;
+    line.setAttribute('d', `M ${r.x0 + 30} ${y} H ${xEnd} V ${y + hook}`);
+    line.setAttribute('class', 'ottava-line');
+    svg.appendChild(line);
   }
   for (const tn of tupletNums) {
     const t = document.createElementNS(NS, 'text');

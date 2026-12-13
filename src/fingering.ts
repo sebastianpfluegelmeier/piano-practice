@@ -37,18 +37,37 @@ const HARMONIC_MINOR: Record<string, { rh: Oct; lh: Oct }> = {
   Bbm: { rh: [4, 1, 2, 3, 1, 2, 3, 4], lh: [2, 1, 3, 2, 1, 4, 3, 2] },
 };
 
-export function scaleTable(key: Key): { rh: Oct; lh: Oct } | null {
+/**
+ * Melodic minor: up with raised 6th and 7th, down as natural minor. The harmonic-minor fingering fits
+ * both directions except where a raised or lowered note would land under the thumb on a black key
+ * (F♯ minor RH up: D♯; C♯ minor RH up: A♯; G♯ minor LH down: F♯). Tables read upwards from the tonic.
+ */
+const MELODIC_UP: Record<string, Partial<{ rh: Oct; lh: Oct }>> = {
+  'F#m': { rh: [2, 3, 1, 2, 3, 4, 1, 2] },
+  'C#m': { rh: [3, 4, 1, 2, 3, 4, 1, 2] },
+};
+const MELODIC_DOWN: Record<string, Partial<{ rh: Oct; lh: Oct }>> = {
+  'G#m': { lh: [3, 2, 1, 3, 2, 1, 4, 3] },
+};
+
+/** Melodic minor direction: 'up' (raised 6th and 7th) or 'down' (natural minor). */
+export type MelodicDir = 'up' | 'down';
+
+export function scaleTable(key: Key, melodic?: MelodicDir): { rh: Oct; lh: Oct } | null {
   const id = keyId(key);
-  return (key.mode === 'major' ? MAJOR[id] : HARMONIC_MINOR[id]) ?? null;
+  const base = (key.mode === 'major' ? MAJOR[id] : HARMONIC_MINOR[id]) ?? null;
+  if (!base || !melodic || key.mode === 'major') return base;
+  return { ...base, ...(melodic === 'up' ? MELODIC_UP : MELODIC_DOWN)[id] };
 }
 
 /**
  * Finger for a scale degree (0 = tonic, may be negative or > 7).
  * Tonic: RH uses the start finger except at the very top of the run; LH uses the
- * "middle" finger except at the very bottom.
+ * "middle" finger except at the very bottom. `melodic` gives the direction the hand is moving in a
+ * melodic minor scale (at a turning point: the direction it continues in).
  */
-export function scaleFinger(key: Key, hand: Hand, degree: number, lowest: boolean, highest: boolean): number | undefined {
-  const t = scaleTable(key);
+export function scaleFinger(key: Key, hand: Hand, degree: number, lowest: boolean, highest: boolean, melodic?: MelodicDir): number | undefined {
+  const t = scaleTable(key, melodic);
   if (!t) return undefined;
   const d = mod(degree, 7);
   if (hand === 'R') return d === 0 ? (highest ? t.rh[7] : t.rh[0]) : t.rh[d];

@@ -1,4 +1,4 @@
-import type { Exercise, NoteEvent, NoteResult, PlayedNote, RunScores, Hand } from './types';
+import { isStruck, type Exercise, type NoteEvent, type NoteResult, type PlayedNote, type RunScores, type Hand } from './types';
 import { mod } from './theory';
 
 export interface TimingPoint {
@@ -52,7 +52,7 @@ function pearson(a: number[], b: number[]): number | null {
 /** Typical gap between distinct note onsets, ms. */
 export function noteSpacing(ex: Exercise): number {
   const beatMs = 60000 / ex.bpm;
-  const onsets = [...new Set(ex.events.filter((e) => !e.tied).map((e) => Math.round(e.beat * beatMs)))].sort((a, b) => a - b);
+  const onsets = [...new Set(ex.events.filter(isStruck).map((e) => Math.round(e.beat * beatMs)))].sort((a, b) => a - b);
   const gaps = onsets.slice(1).map((t, i) => t - onsets[i]).filter((g) => g > 5);
   return gaps.length ? median(gaps) : beatMs;
 }
@@ -104,7 +104,7 @@ export function lengthLimits(ex: Exercise, i: number, beatMs: number): { min?: n
   } else if (e.art !== 'legato' && sustain >= 1 - 1e-6) out.min = 0.75 * durMs;
   // A rest after the note (in its hand and voice): don't hold well into it.
   if (out.why !== 'staccato') {
-    const next = Math.min(...ex.events.filter((x) => !x.tied && x.hand === e.hand && (x.voice ?? 0) === (e.voice ?? 0) && x.beat > e.beat + 1e-6).map((x) => x.beat), Infinity);
+    const next = Math.min(...ex.events.filter((x) => isStruck(x) && x.hand === e.hand && (x.voice ?? 0) === (e.voice ?? 0) && x.beat > e.beat + 1e-6).map((x) => x.beat), Infinity);
     const isLast = next === Infinity;
     if (!isLast && next - end >= 0.5 - 1e-6) out.max = durMs + Math.max(beatMs / 3, 150);
   }
@@ -142,7 +142,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   const beatMs = 60000 / ex.bpm;
   const evs = ex.events
     .map((e, i) => ({ e, i, t: e.beat * beatMs }))
-    .filter((x) => !x.e.tied)
+    .filter((x) => isStruck(x.e))
     .sort((a, b) => a.t - b.t || a.e.midi - b.e.midi);
 
   // Typical gap between distinct onsets → timing tolerance.
@@ -283,7 +283,7 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
   let artOk = 0;
   let artN = 0;
   const lane = (hand: Hand, voice: number) =>
-    ex.events.map((e, i) => ({ e, i })).filter((x) => !x.e.tied && x.e.hand === hand && x.e.voice === voice).sort((a, b) => a.e.beat - b.e.beat);
+    ex.events.map((e, i) => ({ e, i })).filter((x) => isStruck(x.e) && x.e.hand === hand && x.e.voice === voice).sort((a, b) => a.e.beat - b.e.beat);
   for (const hand of ['R', 'L'] as Hand[]) {
     for (const voice of [0, 1]) {
       const l = lane(hand, voice);

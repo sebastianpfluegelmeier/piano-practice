@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { FAMILIES, familyById, buildExercise } from '../src/engine';
 import { makeRng } from '../src/rng';
-import { makeKey, pcOf, midiOf, scaleDegree, type Key } from '../src/theory';
+import { makeKey, allKeys, pcOf, midiOf, scaleDegree, type Key } from '../src/theory';
 import { generateProgression, rootOf, voice } from '../src/harmony';
 import type { NoteEvent } from '../src/types';
 
@@ -113,10 +113,49 @@ describe('musical rules of the generated exercises', () => {
     }
   });
 
-  it('the right hand stays below B6 (two-octave contrary motion reaches it by design)', () => {
+  it('the right hand stays at or below B6', () => {
     for (const f of FAMILIES) {
       if (f.id === 'piece') continue;
-      for (const ex of many(f.id, 40)) for (const e of ex.events) if (e.hand === 'R') expect(e.midi, `${f.id} ${ex.subtitle}`).toBeLessThanOrEqual(ex.params.pattern === 'contrary' ? 95 : 93);
+      for (const ex of many(f.id, 40)) for (const e of ex.events) if (e.hand === 'R') expect(e.midi, `${f.id} ${ex.subtitle}`).toBeLessThanOrEqual(95);
+    }
+  });
+
+  it('melodic minor: raised 6th and 7th going up, natural coming down, per hand; no thumb on a black key', () => {
+    const black = (m: number) => [1, 3, 6, 8, 10].includes(m % 12);
+    const scale = familyById('scale');
+    for (const key of allKeys('minor')) {
+      for (const pattern of ['R', 'L', 'parallel', 'contrary', 'russian'] as const) {
+        for (const octaves of [1, 2] as const) {
+          const p = { key, pattern, octaves, art: 'legato', dyn: 'even', sub: 2, minor: 'melodic' };
+          const ex = buildExercise(scale, p as never, 80, 1);
+          for (const h of ['R', 'L'] as const) {
+            const evs = ex.events.filter((e) => e.hand === h);
+            evs.forEach((e, i) => {
+              const rel = (e.midi - pcOf(key.tonic) + 120) % 12;
+              const next = evs.slice(i + 1).find((x) => x.midi !== e.midi);
+              const up = next ? next.midi > e.midi : false;
+              if (rel === 8 || rel === 9) expect(rel, `${ex.subtitle} ${h} ${i}`).toBe(up ? 9 : 8);
+              if (rel === 10 || rel === 11) expect(rel, `${ex.subtitle} ${h} ${i}`).toBe(up ? 11 : 10);
+              if (e.finger === 1) expect(black(e.midi), `${ex.subtitle} ${h} ${i} thumb`).toBe(false);
+            });
+          }
+        }
+      }
+    }
+  });
+
+  it('contrary motion starts and ends on one key struck once (the left hand shares it)', () => {
+    const scale = familyById('scale');
+    for (const key of [...allKeys('major'), ...allKeys('minor')]) {
+      const ex = buildExercise(scale, { key, pattern: 'contrary', octaves: 2, art: 'legato', dyn: 'even', sub: 2 } as never, 80, 1);
+      const R = ex.events.filter((e) => e.hand === 'R');
+      const L = ex.events.filter((e) => e.hand === 'L');
+      for (const i of [0, R.length - 1]) {
+        expect(R[i].midi, ex.subtitle).toBe(L[i].midi);
+        expect(L[i].shared, ex.subtitle).toBe(true);
+        expect(R[i].shared, ex.subtitle).toBeFalsy();
+      }
+      expect(L.filter((e) => e.shared).length).toBe(2);
     }
   });
 });

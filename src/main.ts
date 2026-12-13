@@ -19,7 +19,7 @@ import {
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
-import type { Exercise, PlayedNote, RunRecord, FamilyId } from './types';
+import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
 import { PIECES, sectionsOf } from './pieces';
 import { LiveJudge, type LiveVerdict } from './live';
@@ -690,7 +690,7 @@ function listen() {
       play(root, 70, s.beat, s.dur);
       for (const pc of s.required) play(60 + pc, 70, s.beat, s.dur);
     }
-  } else for (const e of ex.events.slice(0, ex.baseEvents || undefined).filter((x) => !x.tied).map((x) => ({ ...x, dur: x.dur + tiedLength(ex.events, x) })))
+  } else for (const e of ex.events.slice(0, ex.baseEvents || undefined).filter(isStruck).map((x) => ({ ...x, dur: x.dur + tiedLength(ex.events, x) })))
     play(e.midi, Math.round(72 * (e.level ?? 1) * (e.accent ? 1.15 : 1)), e.beat, e.art === 'staccato' ? e.dur * 0.45 : e.dur);
   setReveal(null);
   mode = 'listen';
@@ -726,7 +726,7 @@ function startTry() {
   else {
     const map = new Map<number, WaitGroup>();
     ex.events.slice(0, ex.baseEvents || undefined).forEach((e, i) => {
-      if (e.tied) return;
+      if (!isStruck(e)) return;
       const k = Math.round(e.beat * 1000);
       const g = map.get(k) ?? { idx: [], midis: new Set<number>(), pcs: null, beat: e.beat };
       g.idx.push(i);

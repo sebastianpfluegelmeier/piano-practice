@@ -284,8 +284,37 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
 
 // ---------------------------------------------------------------- dynamic fingering
 
+/** Melodic minor: one table going up (raised 6th and 7th), one coming down (natural minor). */
+function melodicFingeringHtml(key: Exercise['key']): { html: string; figs: string[] } {
+  const up = scaleTable(key, 'up');
+  const down = scaleTable(key, 'down');
+  if (!up || !down) return { html: '', figs: [] };
+  const upNotes = Array.from({ length: 8 }, (_, d) => scaleDegree(key.tonic, 'melodicMinor', d, 4));
+  const downNotes = Array.from({ length: 8 }, (_, d) => scaleDegree(key.tonic, 'naturalMinor', 7 - d, 4));
+  const cell = (f: number) => `<td class="${f === 1 ? 'thumb' : f === 4 ? 'four' : ''}">${f}</td>`;
+  const table = (notes: typeof upNotes, rh: number[], lh: number[]) =>
+    `<div class="scroll"><table class="fing-table"><thead><tr><th></th>${notes.map((n) => `<th>${esc(pitchName(n))}</th>`).join('')}</tr></thead>
+    <tbody><tr><th>RH</th>${rh.map(cell).join('')}</tr><tr><th>LH</th>${lh.map(cell).join('')}</tr></tbody></table></div>`;
+  const rev = (fs: number[]) => [...fs].reverse();
+  const name = pitchName(upNotes[0]);
+  const same = up.rh.join() === down.rh.join() && up.lh.join() === down.lh.join();
+  const txt = ul([
+    'Going up, the 6th and 7th are raised (a major scale from the 3rd note on); coming down it is the natural minor: the key signature, no accidentals.',
+    same
+      ? 'The fingers are the same in both directions (the harmonic minor fingering); only the keys under the 3rd and 4th fingers change.'
+      : 'The fingering changes with the direction so the thumb stays on white keys: compare the two tables.',
+  ]);
+  const mk = (hand: Hand, notes: typeof upNotes, fs: number[], dir: string) =>
+    keyboardFigure(notes.map((p, i) => ({ midi: midiOf(p), finger: fs[i], label: pitchName(p) })), hand, `${hand === 'R' ? 'Right' : 'Left'} hand, ${dir}`, []);
+  return {
+    html: `<p>Standard fingering for ${esc(name)} melodic minor:</p><p><b>Going up</b></p>${table(upNotes, up.rh, up.lh)}<p><b>Coming down</b></p>${table(downNotes, rev(down.rh), rev(down.lh))}${txt}`,
+    figs: [mk('R', upNotes, up.rh, 'going up'), mk('R', downNotes, rev(down.rh), 'coming down'), mk('L', upNotes, up.lh, 'going up'), mk('L', downNotes, rev(down.lh), 'coming down')],
+  };
+}
+
 export function scaleFingeringHtml(ex: Exercise): { html: string; figs: string[] } {
   const key = ex.key;
+  if (key.mode === 'minor' && ex.params.minor === 'melodic') return melodicFingeringHtml(key);
   const t = scaleTable(key);
   if (!t) return { html: '', figs: [] };
   const type = key.mode === 'major' ? 'major' : 'harmonicMinor';

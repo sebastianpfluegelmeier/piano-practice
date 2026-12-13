@@ -33,7 +33,7 @@ Each run repeats short patterns back to back (up to 4×, about 30 seconds per ru
 
 ## Guide
 
-A fourth tab, **Guide**, collects every explanation: piano basics, reading the notes, how runs are scored, the "How to play" text of every exercise type, and two reference articles: **Scale fingering** (principles, recurring patterns, and a table plus keyboard picture for all 12 major and 12 harmonic minor scales, both hands) and **Arpeggio fingering** (all major and minor triads). Searchable. Each "How to play" pop-up links to its article.
+A fourth tab, **Guide**, collects every explanation: piano basics, reading the notes, how runs are scored, the "How to play" text of every exercise type, and two reference articles: **Scale fingering** (principles, recurring patterns, and a table plus keyboard picture for all 12 major, 12 harmonic minor and 12 melodic minor scales, both hands) and **Arpeggio fingering** (all major and minor triads). Searchable. Each "How to play" pop-up links to its article.
 
 ## Studies (in the spirit of Mikrokosmos)
 

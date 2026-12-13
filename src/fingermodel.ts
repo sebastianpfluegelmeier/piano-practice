@@ -3,7 +3,7 @@
 // Parncutt et al. (1997), plus hand shifts for leaps. Given fingers are fixed points. The left hand
 // is the mirror image.
 
-import type { Hand, NoteEvent } from './types';
+import { isStruck, type Hand, type NoteEvent } from './types';
 
 type Span = [number, number, number, number, number, number];
 const SPANS: Record<string, Span> = {
@@ -240,7 +240,7 @@ function viterbi(gs: FingerGroup[], hand: Hand, mirror: (x: number) => number): 
 export function addFingering(events: NoteEvent[]): NoteEvent[] {
   const out = events.map((e) => ({ ...e }));
   for (const hand of ['R', 'L'] as Hand[]) {
-    const struck = out.filter((e) => e.hand === hand && !e.tied);
+    const struck = out.filter((e) => e.hand === hand && isStruck(e));
     if (!struck.length || struck.every((e) => e.finger)) continue;
     const byBeat = new Map<number, NoteEvent[]>();
     for (const e of struck) {
@@ -288,7 +288,7 @@ export function sparseFingering(events: NoteEvent[], keepEditor = false): NoteEv
   // Fingers printed by an editor (pieces: not marked as suggested) always stay.
   const keep = new Set(keepEditor ? out.filter((e) => e.finger && !e.fingerSuggested) : []);
   for (const hand of ['R', 'L'] as Hand[]) {
-    const struck = out.filter((e) => e.hand === hand && !e.tied && e.finger).sort((a, b) => a.beat - b.beat || a.midi - b.midi);
+    const struck = out.filter((e) => e.hand === hand && isStruck(e) && e.finger).sort((a, b) => a.beat - b.beat || a.midi - b.midi);
     let anchor: number | null = null;
     let lastBeat = -1;
     let keepBeat = -1;
