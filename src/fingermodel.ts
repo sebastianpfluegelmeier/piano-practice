@@ -1,6 +1,7 @@
 // Suggested fingering for one hand: a port of tools/pieces/fingering.py (see there for the model).
 // Second-order Viterbi over note groups (single notes / chords) with a hand-span cost model after
-// Parncutt et al. (1997). Given fingers are fixed points. The left hand is the mirror image.
+// Parncutt et al. (1997), plus hand shifts for leaps. Given fingers are fixed points. The left hand
+// is the mirror image.
 
 import type { Hand, NoteEvent } from './types';
 
@@ -21,8 +22,34 @@ const NATURAL: Record<string, number> = { '1-2': 2, '1-3': 4, '1-4': 5, '1-5': 7
 const CROSS: Record<number, number> = { 2: 1, 3: 0, 4: 1.5, 5: 6 };
 const black = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
 
-function spanCost(fa: number, pa: number, fb: number, pb: number, relaxed = false): number {
-  if (fa === fb) return pa === pb ? 0 : 20;
+/** Leaps of at least this many semitones (single notes) may be taken by moving the whole hand. */
+const LEAP = 5;
+/** Where the thumb sits, relative to each finger, in a five-finger position. */
+const OFFSET: Record<number, number> = { 1: 0, 2: 2, 3: 4, 4: 5, 5: 7 };
+
+/** Lifting the hand to a new position: a fixed part plus how far the hand travels. */
+function shiftCost(fa: number, pa: number, fb: number, pb: number): number {
+  let c = 3 + Math.abs(pb - OFFSET[fb] - (pa - OFFSET[fa]));
+  // Landing with the finger order against the direction of the leap (4 then 2 going up).
+  if (fa !== fb && (fb - fa) * (pb - pa) < 0) c += 4;
+  return c;
+}
+
+/** One after the other (or together when `relaxed`); from one single note to the next (`melodic`) a leap costs at most a shift. */
+function spanCost(fa: number, pa: number, fb: number, pb: number, relaxed = false, melodic = false): number {
+  const leap = melodic && Math.abs(pb - pa) >= LEAP;
+  if (fa === fb) return pa === pb ? 0 : leap ? shiftCost(fa, pa, fb, pb) : 20;
+  const c = stretchCost(fa, pa, fb, pb, relaxed);
+  return leap ? Math.min(c, shiftCost(fa, pa, fb, pb)) : c;
+}
+
+/** The move is cheapest as a hand shift (a leap beyond a comfortable reach). */
+function isShift(fa: number, pa: number, fb: number, pb: number): boolean {
+  if (Math.abs(pb - pa) < LEAP) return false;
+  return fa === fb || stretchCost(fa, pa, fb, pb, false) >= shiftCost(fa, pa, fb, pb);
+}
+
+function stretchCost(fa: number, pa: number, fb: number, pb: number, relaxed: boolean): number {
   if (fa > fb) [fa, pa, fb, pb] = [fb, pb, fa, pa];
   const d = pb - pa;
   const [minPrac, minComf, minRel, maxRel, maxComf, maxPrac] = SPANS[`${fa}-${fb}`];
@@ -34,7 +61,8 @@ function spanCost(fa: number, pa: number, fb: number, pb: number, relaxed = fals
   } else {
     c += (relaxed ? 0.2 : 0.35) * Math.abs(d - NATURAL[`${fa}-${fb}`]);
     if (!relaxed && d > maxRel) c += d - maxRel;
-    if (!relaxed && d < minRel) c += (fa === 1 ? 2 : 0.6) * (minRel - d);
+    // Squeezing fingers that should be spread (1-5 or 3-5 on a step, skipping a finger).
+    if (!relaxed && d < minRel) c += 2 * (minRel - d);
   }
   if (d > maxPrac) c += 10 + 3 * (d - maxPrac);
   if (d < minPrac) c += 10 + 3 * (minPrac - d);
@@ -60,7 +88,7 @@ function unitCost(ps: number[], fs: number[], mirror: (p: number) => number): nu
     const f = fs[i];
     if (f >= 4) c += 0.5;
     if (f === 1 && black(p)) c += 3;
-    if (f === 5 && black(p) && ps.length === 1) c += 1;
+    if (f === 5 && black(p) && ps.length === 1) c += 0.5;
   });
   for (let i = 0; i < ps.length - 1; i++) c += spanCost(fs[i], mirror(ps[i]), fs[i + 1], mirror(ps[i + 1]), true);
   return c;
@@ -70,12 +98,13 @@ function moveCost(pp: number[], pf: number[], p: number[], f: number[], mirror: 
   let c = 0;
   let sum = 0;
   let n = 0;
+  const melodic = pp.length === 1 && p.length === 1;
   pp.forEach((a, i) =>
     p.forEach((b, j) => {
       if (pf[i] !== f[j]) {
-        sum += spanCost(pf[i], mirror(a), f[j], mirror(b));
+        sum += spanCost(pf[i], mirror(a), f[j], mirror(b), false, melodic);
         n++;
-      } else if (a !== b) c += 20 * w + 1;
+      } else if (a !== b) c += melodic && Math.abs(b - a) >= LEAP ? shiftCost(pf[i], mirror(a), f[j], mirror(b)) * w : 20 * w + 1;
     }),
   );
   c += (n ? sum / n : 0) * w;
@@ -110,7 +139,9 @@ function triCost(ps: number[], fs: number[], mirror: (x: number) => number): num
     beyond = d > maxPrac || d < minPrac;
     if (size === 0) natural = 0.2 * Math.abs(d - NATURAL[`${a}-${b}`]);
   }
-  return natural + (size > 0 ? size + (f2 === 1 && between && beyond ? 2 : 1) : 0);
+  const c = natural + (size > 0 ? size + (f2 === 1 && between && beyond ? 2 : 1) : 0);
+  // A leap taken as a hand shift has paid for most of the position change already.
+  return isShift(f1, p1, f2, p2) || isShift(f2, p2, f3, p3) ? Math.min(c, 2) : c;
 }
 
 /** Finger tuples per group (null for a group that can't be fingered, > 5 notes). */
@@ -226,8 +257,10 @@ export function addFingering(events: NoteEvent[]): NoteEvent[] {
  * (where the thumb would be, worked out from the finger on the note: a 3 on E means thumb on C in
  * the RH). Everything in between follows from the position.
  */
-export function sparseFingering(events: NoteEvent[]): NoteEvent[] {
+export function sparseFingering(events: NoteEvent[], keepEditor = false): NoteEvent[] {
   const out = events.map((e) => ({ ...e }));
+  // Fingers printed by an editor (pieces: not marked as suggested) always stay.
+  const keep = new Set(keepEditor ? out.filter((e) => e.finger && !e.fingerSuggested) : []);
   for (const hand of ['R', 'L'] as Hand[]) {
     const struck = out.filter((e) => e.hand === hand && !e.tied && e.finger).sort((a, b) => a.beat - b.beat || a.midi - b.midi);
     let anchor: number | null = null;
@@ -239,14 +272,14 @@ export function sparseFingering(events: NoteEvent[]): NoteEvent[] {
       const sameChord = Math.abs(e.beat - lastBeat) < 1e-6;
       if (sameChord) {
         // A chord keeps all its numbers when it marks a position change.
-        if (Math.abs(e.beat - keepBeat) >= 1e-6) e.finger = undefined;
+        if (Math.abs(e.beat - keepBeat) >= 1e-6 && !keep.has(e)) e.finger = undefined;
         continue;
       }
       lastBeat = e.beat;
       if (anchor === null || thumb !== anchor) {
         anchor = thumb;
         keepBeat = e.beat;
-      } else e.finger = undefined;
+      } else if (!keep.has(e)) e.finger = undefined;
     }
   }
   return out;

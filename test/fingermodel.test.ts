@@ -55,3 +55,29 @@ describe('sparse fingering (sight-reading)', () => {
     expect(shown).toBeGreaterThan(20);
   });
 });
+
+describe('position-change view', () => {
+  it('scales show the start and the crossings; pieces keep the editor’s numbers', async () => {
+    const { sparseFingering } = await import('../src/fingermodel');
+    const f = FAMILIES.find((x) => x.id === 'scale')!;
+    const ex = buildExercise(f, f.sample({ rng: makeRng(3), keyWeight: () => 1 }), 80, 1);
+    const shown = sparseFingering(ex.events).filter((e) => e.finger).length;
+    expect(shown).toBeGreaterThan(0);
+    expect(shown).toBeLessThan(ex.events.filter((e) => e.finger).length / 2);
+    const { PIECES, sectionEvents } = await import('../src/pieces');
+    const pc = PIECES.find((p) => p.n.some((n) => n[8] >= 1 && n[8] <= 5))!;
+    const evs = sectionEvents(pc, 0, pc.bars).events;
+    const editor = evs.filter((e) => e.finger && !e.fingerSuggested).length;
+    const kept = sparseFingering(evs, true).filter((e) => e.finger && !e.fingerSuggested).length;
+    expect(kept).toBe(editor);
+  });
+});
+
+describe('leaps and steps', () => {
+  it('Anh. 118 opening: no finger skipped on a step, the octave leap is a hand shift', () => {
+    const gs: FingerGroup[] = 'Bb4 Bb4 F4 G4 Eb4 D4 C4 C5 D5 Eb5 A4 Bb4'.split(' ').map((n) => ({ pitches: [midi(n)], given: new Map(), weight: 1 }));
+    gs[5].weight = 0.6; // D4 after the half note
+    gs[11].weight = 0.6;
+    expect(suggestFingers(gs, 'R').map((f) => f![0]).join('')).toBe('444532123412');
+  });
+});

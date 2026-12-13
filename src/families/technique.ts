@@ -1,10 +1,26 @@
 import { pick, weighted } from '../rng';
 import {
-  keyDifficulty, keyLabel, scaleDegree, addInterval,
+  keyDifficulty, keyLabel, scaleDegree, addInterval, midiOf, pitchName,
   type Key, type Pitch, type ScaleType, type IntervalName,
 } from '../theory';
 import { type Family, Seq, sampleKey, handsLabel } from './common';
 import { scaleFinger, arpFinger, arp7Finger } from '../fingering';
+
+/** Pitch classes of the black keys. */
+const BLACK_PC = [1, 3, 6, 8, 10];
+
+/**
+ * Start degrees for a thumb-under drill so that the thumb (on the start note and k steps away) only
+ * plays white keys: the tonic if that works, else the nearest degree that does (RH upwards, LH
+ * downwards). Null when the key has no such place for this k.
+ */
+function thumbStarts(key: Key, k: number): { rs: number; ls: number } | null {
+  const white = (d0: number) => !BLACK_PC.includes(midiOf(scaleDegree(key.tonic, 'major', d0, 4)) % 12);
+  const find = (dir: 1 | -1) => [0, 1, -1, 2, -2, 3, -3, 4].find((s0) => white(s0) && white(s0 + dir * k));
+  const rs = find(1);
+  const ls = find(-1);
+  return rs === undefined || ls === undefined ? null : { rs, ls };
+}
 
 const BPB = 4;
 type HandMode = 'R' | 'L' | 'parallel' | 'contrary';
@@ -246,11 +262,12 @@ export const thumbUnder: Family<ThumbP> = {
   category: 'Technique',
   blurb: 'Pass the thumb under fingers 2 to 5, as fast as it stays even.',
   sample(ctx) {
-    return {
-      key: sampleKey(ctx),
-      k: pick(ctx.rng, [2, 3, 4, 5] as const),
-      hands: pick(ctx.rng, ['R', 'L', 'contrary'] as const),
-    };
+    // Only combinations where the thumb can stay on white keys (e.g. not fingers 1-2-1 in D♭ major).
+    for (let tries = 0; ; tries++) {
+      const key = sampleKey(ctx);
+      const ks = ([2, 3, 4, 5] as const).filter((k) => thumbStarts(key, k));
+      if (ks.length || tries > 20) return { key, k: ks.length ? pick(ctx.rng, ks) : 3, hands: pick(ctx.rng, ['R', 'L', 'contrary'] as const) };
+    }
   },
   structural: (p) => 0.8 + { 2: 0, 3: 0.2, 4: 0.4, 5: 0.7 }[p.k] + HAND_D[p.hands] + keyDifficulty(p.key) * 0.6,
   density: () => 4,
@@ -261,6 +278,9 @@ export const thumbUnder: Family<ThumbP> = {
     const cycle: { d: number; f: number }[] = [];
     for (let i = 0; i <= k; i++) cycle.push({ d: i, f: i < k ? i + 1 : 1 });
     for (let j = k - 1; j >= 1; j--) cycle.push({ d: j, f: j + 1 });
+    // The thumb (on the start note and k steps away) must land on white keys: start on the tonic if
+    // that works, else on the nearest degree where it does (RH upwards, LH downwards).
+    const { rs, ls } = thumbStarts(p.key, k) ?? { rs: 0, ls: 0 };
     const L = cycle.length;
     // Fill 2 bars (fingers 2-3) or 4 bars (4-5); the final note takes what is left of the last bar.
     const total = (k <= 3 ? 2 : 4) * BPB;
@@ -270,18 +290,24 @@ export const thumbUnder: Family<ThumbP> = {
     let i = 0;
     for (let r = 0; r < reps; r++) {
       for (const c of cycle) {
-        if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', c.d, 4), i * d, d, { finger: c.f, art: 'legato' });
-        if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', -c.d, 3), i * d, d, { finger: c.f, art: 'legato' });
+        if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', rs + c.d, 4), i * d, d, { finger: c.f, art: 'legato' });
+        if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', ls - c.d, 3), i * d, d, { finger: c.f, art: 'legato' });
         i++;
       }
     }
     const last = i * d;
-    if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', 0, 4), last, total - last, { finger: 1 });
-    if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', 0, 3), last, total - last, { finger: 1 });
+    if (p.hands !== 'L') seq.add('R', deg(p.key, 'major', rs, 4), last, total - last, { finger: 1 });
+    if (p.hands !== 'R') seq.add('L', deg(p.key, 'major', ls, 3), last, total - last, { finger: 1 });
+    const from = (s0: number, oct: number) => pitchName(deg(p.key, 'major', s0, oct));
+    const starts = [
+      p.hands !== 'L' && rs !== 0 ? `${p.hands === 'contrary' ? 'RH ' : ''}from ${from(rs, 4)}` : '',
+      p.hands !== 'R' && ls !== 0 ? `${p.hands === 'contrary' ? 'LH ' : ''}from ${from(ls, 3)}` : '',
+    ].filter(Boolean);
+    const startText = starts.length ? ` · ${starts.join(', ')}` : '';
     return {
       title: `Thumb under finger ${k}`,
-      subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · fingers ${Array.from({ length: k }, (_, x) => x + 1).join('-')}-1`,
-      instructions: 'Tuck the thumb under with as little wrist motion as possible. Let the thumb do the work; keep all notes even.',
+      subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · fingers ${Array.from({ length: k }, (_, x) => x + 1).join('-')}-1${startText}`,
+      instructions: `Tuck the thumb under with as little wrist motion as possible. Let the thumb do the work; keep all notes even.${startText ? ' It starts where the thumb only plays white keys.' : ''}`,
       params: { k, hands: p.hands },
       key: p.key,
       beatsPerBar: BPB,

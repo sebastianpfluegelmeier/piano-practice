@@ -31,3 +31,11 @@ it('generated exercises: the hands never need the same key at the same time', as
   }
   expect(clash).toEqual([]);
 });
+
+it('thumb-under drills: the thumb only plays white keys', () => {
+  const f = FAMILIES.find((x) => x.id === 'thumbUnder')!;
+  for (let s = 0; s < 120; s++) {
+    const ex = buildExercise(f, f.sample({ rng: makeRng(s + 1), keyWeight: () => 1 }), 80, s);
+    for (const e of ex.events) if (e.finger === 1) expect([1, 3, 6, 8, 10], `${JSON.stringify(ex.params)} ${ex.subtitle}`).not.toContain(e.midi % 12);
+  }
+});

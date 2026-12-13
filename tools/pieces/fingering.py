@@ -3,8 +3,9 @@
 Dynamic programming over the note groups (single notes or chords, by onset) with a hand-span cost
 model after Parncutt, Sloboda, Clarke, Raekallio & Desain (1997), "An ergonomic model of keyboard
 fingering for melodic fragments": comfortable and practical spans per finger pair, the thumb and
-finger 5 on black keys, weak fingers, 3-to-4, and the same finger on different keys. Fingers the
-editor printed are kept as fixed points. The left hand is the mirror image of the right.
+finger 5 on black keys, weak fingers, 3-to-4, and the same finger on different keys. A leap may
+instead be taken as a hand shift, priced by how far the hand travels. Fingers the editor printed are
+kept as fixed points. The left hand is the mirror image of the right.
 """
 from itertools import combinations
 
@@ -35,13 +36,42 @@ NATURAL = {(1, 2): 2, (1, 3): 4, (1, 4): 5, (1, 5): 7, (2, 3): 2, (2, 4): 3, (2,
 CROSS = {2: 1.0, 3: 0.0, 4: 1.5, 5: 6.0}
 
 
-def span_cost(fa, pa, fb, pb, relaxed=False):
+# Leaps of at least this many semitones (single notes) may be taken by moving the whole hand.
+LEAP = 5
+# Where the thumb sits, relative to each finger, in a five-finger position.
+OFFSET = {1: 0, 2: 2, 3: 4, 4: 5, 5: 7}
+
+
+def shift_cost(fa, pa, fb, pb):
+    """Lifting the hand to a new position: a fixed part plus how far the hand travels."""
+    c = 3 + abs((pb - OFFSET[fb]) - (pa - OFFSET[fa]))
+    # Landing with the finger order against the direction of the leap (4 then 2 going up).
+    if fa != fb and (fb - fa) * (pb - pa) < 0:
+        c += 4
+    return c
+
+
+def span_cost(fa, pa, fb, pb, relaxed=False, melodic=False):
     """
     Cost of fingers fa on pa and fb on pb (pitches mirrored for the LH), one after the other, or
-    together in a chord when `relaxed`.
+    together in a chord when `relaxed`. From one single note to the next (`melodic`), a leap costs
+    at most a hand shift.
     """
+    leap = melodic and abs(pb - pa) >= LEAP
     if fa == fb:
-        return 0.0 if pa == pb else 20.0
+        return 0.0 if pa == pb else shift_cost(fa, pa, fb, pb) if leap else 20.0
+    c = _stretch_cost(fa, pa, fb, pb, relaxed)
+    return min(c, shift_cost(fa, pa, fb, pb)) if leap else c
+
+
+def is_shift(fa, pa, fb, pb):
+    """The move from fa on pa to fb on pb is cheapest as a hand shift (a leap beyond a comfortable reach)."""
+    if abs(pb - pa) < LEAP:
+        return False
+    return fa == fb or _stretch_cost(fa, pa, fb, pb, False) >= shift_cost(fa, pa, fb, pb)
+
+
+def _stretch_cost(fa, pa, fb, pb, relaxed):
     if fa > fb:
         fa, pa, fb, pb = fb, pb, fa, pa
     d = pb - pa
@@ -60,9 +90,9 @@ def span_cost(fa, pa, fb, pb, relaxed=False):
         c += (0.2 if relaxed else 0.35) * abs(d - NATURAL[(fa, fb)])
         if not relaxed and d > max_rel:
             c += d - max_rel
-        # Squeezing fingers that should be spread (1-5 on a step): worse with the thumb.
+        # Squeezing fingers that should be spread (1-5 or 3-5 on a step, skipping a finger).
         if not relaxed and d < min_rel:
-            c += (2.0 if fa == 1 else 0.6) * (min_rel - d)
+            c += 2.0 * (min_rel - d)
     if d > max_prac:
         c += 10 + 3 * (d - max_prac)
     if d < min_prac:
@@ -87,7 +117,7 @@ def unit_cost(pitches, fingers, mirror):
         if f == 1 and black(p):
             c += 3.0  # more when a neighbour is white (move_cost)
         if f == 5 and black(p) and len(pitches) == 1:
-            c += 1.0
+            c += 0.5
     # Inside a chord: every neighbouring pair must be a comfortable stretch.
     for i in range(len(pitches) - 1):
         c += span_cost(fingers[i], mirror(pitches[i]), fingers[i + 1], mirror(pitches[i + 1]), relaxed=True)
@@ -98,13 +128,14 @@ def move_cost(prev_p, prev_f, p, f, mirror, weight):
     """Going from one group to the next."""
     c = 0.0
     pairs = [(a, fa, b, fb) for a, fa in zip(prev_p, prev_f) for b, fb in zip(p, f)]
-    span = sum(span_cost(fa, mirror(a), fb, mirror(b)) for a, fa, b, fb in pairs if fa != fb) / max(1, sum(1 for x in pairs if x[1] != x[3]))
+    melodic = len(prev_p) == 1 and len(p) == 1
+    span = sum(span_cost(fa, mirror(a), fb, mirror(b), melodic=melodic) for a, fa, b, fb in pairs if fa != fb) / max(1, sum(1 for x in pairs if x[1] != x[3]))
     c += span * weight
-    # The same finger on another key straight after: it has to jump.
+    # The same finger on another key straight after: it has to jump (fine for a leap).
     for a, fa in zip(prev_p, prev_f):
         for b, fb in zip(p, f):
             if fa == fb and a != b:
-                c += 20 * weight + 1
+                c += shift_cost(fa, mirror(a), fb, mirror(b)) * weight if melodic and abs(b - a) >= LEAP else 20 * weight + 1
     if len(prev_p) == 1 and len(p) == 1:
         # Thumb or finger 5 on a black key next to a white one: the hand has to reach in.
         for fx, px, py in ((f[0], p[0], prev_p[0]), (prev_f[0], prev_p[0], p[0])):
@@ -164,6 +195,9 @@ def tri_cost(ps, fs, mirror):
         c += 0.2 * abs(d - NATURAL[(a, b)])
     if size > 0:
         c += size + (2 if (f2 == 1 and between and beyond) else 1)
+    # A leap taken as a hand shift has paid for most of the position change already.
+    if is_shift(f1, p1, f2, p2) or is_shift(f2, p2, f3, p3):
+        c = min(c, 2.0)
     return c
 
 

@@ -3,6 +3,7 @@ import { Midi, type NoteMsg } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
 import { articles } from './wiki';
+import { sparseFingering } from './fingermodel';
 import { renderScore, scoreLayout, loadNotationFonts, type Rendered } from './notation';
 import { guideHtml } from './guides';
 import { FAMILIES, familyById, autoReps, withRepeats, buildExercise } from './engine';
@@ -535,14 +536,27 @@ function fitScore(ex: Exercise, bw: number, bh: number): { layout: number; scale
   return { layout: Math.round(bw / 0.85), scale: 0.85, tight: false };
 }
 
+/** The exercise as drawn: finger numbers only at position changes unless set to every note (cached). */
+const shownCache = new WeakMap<Exercise, { mode: string; ex: Exercise }>();
+function shownExercise(ex: Exercise): Exercise {
+  const mode = settings.fingerMode ?? 'changes';
+  if (mode === 'all' || ex.family === 'reading') return ex;
+  const hit = shownCache.get(ex);
+  if (hit && hit.mode === mode) return hit.ex;
+  const shown = { ...ex, events: sparseFingering(ex.events, ex.family === 'piece') };
+  shownCache.set(ex, { mode, ex: shown });
+  return shown;
+}
+
 function drawScore() {
   if (!cur) return;
   const el = $('#score');
   const wrap = $('#score-wrap');
   const bw = Math.max(320, Math.round((wrap.clientWidth || 900) - 8));
-  const fit = fitMQ.matches && wrap.clientHeight > 160 ? fitScore(cur.ex, bw, wrap.clientHeight - 8) : null;
+  const shown = shownExercise(cur.ex);
+  const fit = fitMQ.matches && wrap.clientHeight > 160 ? fitScore(shown, bw, wrap.clientHeight - 8) : null;
   try {
-    cur.rendered = renderScore(el, cur.ex, fit ? fit.layout : bw, { fingers: settings.fingers, tight: fit?.tight });
+    cur.rendered = renderScore(el, shown, fit ? fit.layout : bw, { fingers: settings.fingers, tight: fit?.tight });
     // The renderer leaves a pixel size inline; the viewBox decides the proportions instead.
     cur.rendered.svg.style.height = 'auto';
     cur.rendered.svg.style.width = fit ? `${Math.round(fit.layout * fit.scale)}px` : '';
@@ -1832,6 +1846,12 @@ function renderSettings() {
         <label class="check"><input id="s-kbd" type="checkbox"${settings.keyboard ? ' checked' : ''}> Show the on-screen keyboard (small strip under the buttons)</label>
         <label class="check"><input id="s-hints" type="checkbox"${settings.hints ? ' checked' : ''}> Show next notes on the keyboard in “Try it”</label>
         <label class="check"><input id="s-fingers" type="checkbox"${settings.fingers ? ' checked' : ''}> Show finger numbers in the score</label>
+        <label class="field"><span>Finger numbers on</span>
+          <select id="s-fingermode">
+            <option value="changes"${settings.fingerMode !== 'all' ? ' selected' : ''}>the first note and position changes</option>
+            <option value="all"${settings.fingerMode === 'all' ? ' selected' : ''}>every note</option>
+          </select>
+        </label>
         <label class="check"><input id="s-auto" type="checkbox"${settings.autoContinue ? ' checked' : ''}> Keep going: a run at ${AUTO_SCORE}+ by its last bar flows straight into the next one (up to ${CHAIN_MAX} in a row)</label>
         <label class="check"><input id="s-live" type="checkbox"${settings.liveFeedback ? ' checked' : ''}> Live feedback while playing (wrong, missed, early, late, too loud, too soft)</label>
         <label class="field"><span>Repetitions per run</span>
@@ -1924,6 +1944,10 @@ function renderSettings() {
   };
   ($('#s-live') as HTMLInputElement).onchange = (e) => {
     settings.liveFeedback = (e.target as HTMLInputElement).checked;
+    void saveSettings();
+  };
+  ($('#s-fingermode') as HTMLSelectElement).onchange = (e) => {
+    settings.fingerMode = (e.target as HTMLSelectElement).value === 'all' ? 'all' : 'changes';
     void saveSettings();
   };
   ($('#s-fingers') as HTMLInputElement).onchange = (e) => {

@@ -17,6 +17,8 @@ export interface Settings {
   passThreshold: number;
   unlockAll: boolean;
   fingers: boolean;
+  /** Finger numbers on every note, or only where the hand changes position. */
+  fingerMode: 'changes' | 'all';
   liveFeedback: boolean;
   autoContinue: boolean; // good runs flow into the next one (up to 3) // hints (wrong, early, late, loud, soft) while playing
   reps: 'auto' | 1 | 2 | 4;
@@ -49,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
   passThreshold: 80,
   unlockAll: false,
   fingers: true,
+  fingerMode: 'changes',
   liveFeedback: true,
   autoContinue: true,
   reps: 'auto',
@@ -57,7 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 /** Settings that belong to a player; the rest (MIDI, latency, sound, theme) belong to the device. */
-export const USER_KEYS = ['enabled', 'known', 'passThreshold', 'unlockAll', 'reps', 'minutesPerItem', 'fingers', 'hints', 'liveFeedback', 'autoContinue'] as const;
+export const USER_KEYS = ['enabled', 'known', 'passThreshold', 'unlockAll', 'reps', 'minutesPerItem', 'fingers', 'fingerMode', 'hints', 'liveFeedback', 'autoContinue'] as const;
 type UserPrefs = Partial<Pick<Settings, (typeof USER_KEYS)[number]>>;
 const userPart = (s: Partial<Settings>): UserPrefs => Object.fromEntries(USER_KEYS.filter((k) => k in s).map((k) => [k, s[k]])) as UserPrefs;
 

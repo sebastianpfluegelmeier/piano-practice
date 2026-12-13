@@ -435,6 +435,8 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   // a stack for chords (highest note on top). A repeat of the same notes with the same fingers in a
   // lane is not printed again on the same line, as in printed editions.
   const lastFingers = new Map<string, { sig: string; sys: number }>();
+  /** Lines already used by finger numbers at a spot (two voices of one hand stack, not overlap). */
+  const fingerSpots = new Map<string, number>();
   const drawFingers = (b: Built, st: Stave, lane: string, sys: number) => {
     for (const { sn, evs, top, art } of b.fingers) {
       const byMidi = new Map<number, NoteEvent>();
@@ -460,6 +462,10 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         if (stem && !up) base = Math.max(base, Math.max(stem.topY, stem.baseY) + 14);
         if (art) base = Math.max(base, Math.max(...heads) + 32, st.getYForLine(4) + 28, stem && !up ? Math.max(stem.topY, stem.baseY) + 28 : -Infinity);
       }
+      const spot = `${sys}:${Math.round(x / 6)}:${top ? 't' : 'b'}:${Math.round(st.getYForLine(0))}`;
+      const free = fingerSpots.get(spot);
+      if (free !== undefined) base = top ? Math.min(base, free) : Math.max(base, free);
+      fingerSpots.set(spot, top ? base - list.length * 12 : base + list.length * 12);
       list.forEach((e, k) => {
         const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         t.setAttribute('x', String(x));

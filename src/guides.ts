@@ -424,7 +424,7 @@ export function guideHtml(ex: Exercise): string {
     case 'arpeggio': ({ html: fingering, figs } = arpFingeringHtml(ex)); break;
     case 'thumbUnder':
       figs = eventFigures(ex, Number(p.k) * 0.5, (h) => `${h === 'R' ? 'Right' : 'Left'} hand: one cycle`);
-      fingering = `<p>One cycle: fingers ${Array.from({ length: Number(p.k) }, (_, i) => i + 1).join('-')}, then the thumb passes under to the next key, then back. The numbers in the score show every finger.</p>`;
+      fingering = `<p>One cycle: fingers ${Array.from({ length: Number(p.k) }, (_, i) => i + 1).join('-')}, then the thumb passes under to the next key, then back. The thumb only ever lands on white keys: in keys where the tonic or the crossing note is black, the cycle starts a step higher or lower (see the subtitle).</p>`;
       break;
     case 'trill': {
       const per = Number(p.burst) === 8 ? 2 : 1;
