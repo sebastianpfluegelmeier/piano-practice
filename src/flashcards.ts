@@ -27,6 +27,8 @@ export interface CardStat {
   /** Turn at which the card should come back (after a mistake), if any. */
   due?: number;
   last?: number; // turn it was last shown
+  /** Right answers in a row, each within KNOWN_MS (any mistake or slow answer resets it). */
+  streak?: number;
 }
 
 export interface FlashState {
@@ -134,21 +136,30 @@ export function nextCard(s: FlashState, rng: Rng, prev?: string): Card {
   const pool = active.length > 1 ? active.filter((c) => c.id !== prev) : active;
   const due = pool.filter((c) => s.stats[c.id]?.due !== undefined && s.stats[c.id].due! <= s.turn);
   if (due.length) return due[0];
-  const weights = pool.map((c) => {
-    const st = s.stats[c.id];
-    if (!st || !st.history.length) return 4;
-    const recent = st.history.slice(-3);
-    const errors = recent.filter((a) => !a.ok).length;
-    const slow = recent.filter((a) => a.ok && a.ms > KNOWN_MS).length;
-    const since = s.turn - (st.last ?? 0);
-    return 1 + 3 * errors + slow + (known(st) ? 0 : 1.5) + Math.min(since, 20) / 10;
-  });
+  const weights = pool.map((c) => cardWeight(s, s.stats[c.id]));
   let r = rng() * weights.reduce((a, b) => a + b, 0);
   for (let i = 0; i < pool.length; i++) {
     r -= weights[i];
     if (r <= 0) return pool[i];
   }
   return pool[pool.length - 1];
+}
+
+/**
+ * How often a card comes up, like spaced repetition: each right answer in a row doubles the gap a
+ * card is "allowed" (3, 6, 12, … cards), so notes you keep getting right fade into the background,
+ * while notes you often get wrong (over all time and lately) or answer slowly come up much more.
+ */
+export function cardWeight(s: FlashState, st: CardStat | undefined): number {
+  if (!st || !st.history.length) return 4;
+  const recent = st.history.slice(-3);
+  const errors = recent.filter((a) => !a.ok).length;
+  const slow = recent.filter((a) => a.ok && a.ms > KNOWN_MS).length;
+  const errRate = (st.wrong + 0.5) / (st.seen + 1);
+  const need = 0.3 + 5 * errRate + 2 * errors + 0.7 * slow;
+  const gap = 3 * 2 ** Math.min(st.streak ?? 0, 7);
+  const since = s.turn - (st.last ?? 0);
+  return need * Math.min(3, Math.max(0.05, since / gap));
 }
 
 /** Record an answer. Returns the newly added card, if the set grew. */
@@ -158,6 +169,7 @@ export function answer(s: FlashState, card: Card, ok: boolean, ms: number, rng: 
   st.seen++;
   st.last = s.turn;
   if (!ok) st.wrong++;
+  st.streak = ok && ms <= KNOWN_MS ? (st.streak ?? 0) + 1 : 0;
   st.history = [...st.history, { ok, ms: Math.round(ms) }].slice(-HISTORY);
   // A mistake brings the note back soon: two or three cards later.
   st.due = ok ? undefined : s.turn + 2 + Math.floor(rng() * 2);

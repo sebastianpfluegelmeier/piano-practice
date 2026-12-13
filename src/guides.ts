@@ -259,6 +259,7 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
       '<b>Accuracy first.</b> A right key goes straight to the next card; a wrong key stops you: the right key is marked and you press it to go on. The note comes back a few cards later. Speed adds a little to the score (up to 10 points), so do not guess.',
       '<b>It starts with four notes:</b> middle C in both clefs, the treble G and the bass F. A new note joins only when you answered every note in the set right three times in a row, each within 3 seconds.',
       '<b>Then outwards:</b> C5 and C3, the rest of both staves, notes on ledger lines, sharps and flats, up to all 88 keys. A new note is shown once with its name and key.',
+      '<b>Weak notes come up more:</b> every right answer in a row (within 3 s) doubles the gap before a note is due again, so notes you know well fade into the background and come back now and then; notes you often get wrong or answer slowly come up much more often.',
       '<b>No hints</b> while a card is up: the keyboard only lights up after you answered.',
     ],
     mistakes: ['Counting lines from a landmark every time: fine at first, but the goal is to see the note and know it.', 'Pressing the right letter in the wrong octave.'],
