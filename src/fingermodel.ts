@@ -24,6 +24,15 @@ const black = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
 
 /** Leaps of at least this many semitones (single notes) may be taken by moving the whole hand. */
 const LEAP = 5;
+/**
+ * Chords: cost per semitone of a fingering narrower or wider than relaxed (1-5 or 2-3 on a third);
+ * between chords the hand moves as a whole, priced by how far its position travels (at most a hand
+ * span counts), plus a finger change on a key that stays.
+ */
+const CHORD_SQ = 1;
+const CHORD_DISP = 0.1;
+const DISP_CAP = 7;
+const CHORD_SUBST = 1;
 /** Where the thumb sits, relative to each finger, in a five-finger position. */
 const OFFSET: Record<number, number> = { 1: 0, 2: 2, 3: 4, 4: 5, 5: 7 };
 
@@ -63,6 +72,10 @@ function stretchCost(fa: number, pa: number, fb: number, pb: number, relaxed: bo
     if (!relaxed && d > maxRel) c += d - maxRel;
     // Squeezing fingers that should be spread (1-5 or 3-5 on a step, skipping a finger).
     if (!relaxed && d < minRel) c += 2 * (minRel - d);
+    // In a chord too: 1-5 on a third is a cramped hand (1-3, 2-4 or 3-5 are the shapes).
+    if (relaxed && d < minRel) c += CHORD_SQ * (minRel - d);
+    // ... and neighbouring fingers stretched wider than relaxed (2-3 on a third: 1-2-3 on a triad).
+    if (relaxed && d > maxRel) c += CHORD_SQ * (d - maxRel);
   }
   if (d > maxPrac) c += 10 + 3 * (d - maxPrac);
   if (d < minPrac) c += 10 + 3 * (minPrac - d);
@@ -86,7 +99,7 @@ function unitCost(ps: number[], fs: number[], mirror: (p: number) => number): nu
   let c = 0;
   ps.forEach((p, i) => {
     const f = fs[i];
-    if (f >= 4) c += 0.5;
+    if (f >= 4 && ps.length === 1) c += 0.5; // weak fingers (in a chord the outer note is the 5th finger's job)
     if (f === 1 && black(p)) c += 3;
     if (f === 5 && black(p) && ps.length === 1) c += 0.5;
   });
@@ -102,12 +115,25 @@ function moveCost(pp: number[], pf: number[], p: number[], f: number[], mirror: 
   pp.forEach((a, i) =>
     p.forEach((b, j) => {
       if (pf[i] !== f[j]) {
-        sum += spanCost(pf[i], mirror(a), f[j], mirror(b), false, melodic);
-        n++;
-      } else if (a !== b) c += melodic && Math.abs(b - a) >= LEAP ? shiftCost(pf[i], mirror(a), f[j], mirror(b)) * w : 20 * w + 1;
+        if (melodic) {
+          sum += spanCost(pf[i], mirror(a), f[j], mirror(b), false, true);
+          n++;
+        } else if (a === b) sum += CHORD_SUBST; // a key that stays keeps its finger
+      } else if (a !== b) {
+        if (melodic) c += Math.abs(b - a) >= LEAP ? shiftCost(pf[i], mirror(a), f[j], mirror(b)) * w : 20 * w + 1;
+        // Legato double notes by step: alternate the fingers. (From or to a chord after a leap, a rest
+        // or a long chord the hand moves as a whole: the same finger is normal.)
+        else if (Math.abs(b - a) < LEAP && w >= 1) c += 20 * w + 1;
+      }
     }),
   );
-  c += (n ? sum / n : 0) * w;
+  if (melodic) c += (n ? sum / n : 0) * w;
+  else {
+    // From or to a chord: the hand moves as a whole; the cost is how far its position (where the thumb
+    // would be) travels. The chord's own shape is priced in unitCost.
+    const pos = (ps: number[], fs: number[]) => ps.reduce((acc, x, k) => acc + mirror(x) - OFFSET[fs[k]], 0) / ps.length;
+    c += (CHORD_DISP * Math.min(Math.abs(pos(p, f) - pos(pp, pf)), DISP_CAP) + sum) * w;
+  }
   if (pp.length === 1 && p.length === 1) {
     for (const [fx, px, py] of [[f[0], p[0], pp[0]], [pf[0], pp[0], p[0]]]) if (black(px) && !black(py)) c += fx === 1 ? 2 : fx === 5 ? 1 : 0;
     if (pf[0] === 3 && f[0] === 4) c += 0.2 + (!black(pp[0]) && black(p[0]) ? 0.5 : 0);

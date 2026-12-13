@@ -2,7 +2,7 @@
 import { pieceById } from './pieces';
 import type { Exercise, FamilyId, Hand } from './types';
 import { scaleTable } from './fingering';
-import { arpFinger, arp7Finger } from './fingering';
+import { arpFinger, arp7Finger, arpRoot } from './fingering';
 import { keyboardFigure, fingerNumbersFigure, type Mark, type Arc } from './diagrams';
 import { scaleDegree, midiOf, pitchName, addInterval, type IntervalName } from './theory';
 
@@ -62,6 +62,7 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
       'The thumb travels further than in a scale. Let the forearm move sideways and carry the hand; the thumb only prepares the key, it should not stretch to reach it.',
       'Rules behind the fingering: the thumb plays white keys (except in F♯ major and E♭ minor, which have none); finger 5 is only used for the very top note (RH) or the very bottom note (LH).',
       'Groups of four: with a three-note chord the accent lands on a different note (and finger) each beat. It forces every finger, not just the thumb, to carry an accent.',
+      'Dominant 7ths are played on the dominant of the key (G7 in C major) and diminished 7ths on the leading note of the minor key (G♯°7 in A minor), so every note belongs to the key signature.',
     ],
     mistakes: [
       'Twisting the wrist sideways to get the thumb under. Move the whole forearm instead.',
@@ -86,10 +87,10 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
   thirds: {
     what: 'Thirds train two fingers playing together with an even sound and a connected (legato) line.',
     how: [
-      'Use the finger pairs 1-3, 2-4 and 3-5 (right hand: lower note first). Going up, play 1-3, 2-4, 3-5, then the hand shifts and starts again with 1-3.',
-      'A perfect legato in both voices is not possible at that shift. Keep at least the upper voice (RH) or lower voice (LH) connected; let the other one release.',
+      'Fingers 1-3 and 2-4 alternate (right hand: lower note first). Going up, the thumb passes under 2; going down, 2 crosses over the thumb.',
+      'A perfect legato in both voices is not possible at the crossing. The line played by the thumb (lower in the right hand, upper in the left) stays connected; the other one lifts there for a moment.',
       'Both notes of each third must sound exactly together. Drop them with the same impulse from the arm, not two separate finger strokes.',
-      'Left hand: the pairs mirror (lower note with 5, 4 or 3; upper note with 3, 2 or 1).',
+      'Left hand: the pairs mirror (lower note with 3 or 4, upper note with 1 or 2).',
     ],
     mistakes: ['One note of the pair arriving early ("spread").', 'Lifting both notes before the next third sounds.'],
     practise: ['Play the thirds as single notes first (upper voice only, legato), then add the lower voice.'],
@@ -328,12 +329,12 @@ export function arpFingeringHtml(ex: Exercise): { html: string; figs: string[] }
   const tones: IntervalName[] =
     chord === 'maj' ? ['P1', 'M3', 'P5'] : chord === 'min' ? ['P1', 'm3', 'P5'] : chord === 'dom7' ? ['P1', 'M3', 'P5', 'm7'] : ['P1', 'm3', 'd5', 'd7'];
   const key = ex.key;
-  const root = { ...key.tonic, octave: 4 };
+  const root = arpRoot(key, chord);
   const ps = [...tones.map((iv) => addInterval(root, iv)), addInterval(root, 'P8')];
   const finger = (hand: Hand, i: number) => {
     const top = i === ps.length - 1;
     const tone = (top ? 0 : i) as 0 | 1 | 2 | 3;
-    return tones.length === 3 ? arpFinger(key, hand, tone as 0 | 1 | 2, i === 0, top) : arp7Finger(key, hand, tone, i === 0, top);
+    return tones.length === 3 ? arpFinger(key, hand, tone as 0 | 1 | 2, i === 0, top) : arp7Finger(root, hand, tone, i === 0, top);
   };
   if (finger('R', 0) === undefined) {
     return {
@@ -438,7 +439,7 @@ export function guideHtml(ex: Exercise): string {
     case 'octaves': figs = pairFigure(ex, 5); break;
     case 'thirds':
       figs = thirdsFigure(ex);
-      fingering = '<p>Going up: RH 1-3, 2-4, 3-5, then shift and start again with 1-3. LH going up: 5-3, 4-2, 3-1, then shift. Going down, the same pairs in reverse order.</p>';
+      fingering = '<p>RH: 1-3 and 2-4 alternate (going up the thumb passes under 2, going down 2 crosses over the thumb). LH mirrored: 3-1 and 4-2 (lower note first). Each group ends on the pair that leads back down to the next group without a jump.</p>';
       break;
     case 'chords':
     case 'progression': figs = chordFigure(ex); break;

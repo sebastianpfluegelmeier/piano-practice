@@ -27,7 +27,51 @@ function baseSemis(key: Key) {
 export function rootOf(key: Key, c: HChord): Pitch {
   const p = scaleDegree(key.tonic, key.mode === 'major' ? 'major' : 'naturalMinor', c.deg, 4);
   const alt = mod(c.semis - baseSemis(key)[c.deg] + 6, 12) - 6;
-  return respell(transpose(p, 0, alt));
+  const theory = transpose(p, 0, alt);
+  if (alt === 0) return theory;
+  // A chromatic root (secondary dominant, substitute…): of its spellings, the one whose chord needs
+  // the fewest accidentals in this key (B7 rather than C♭7, whose 3rd would be E𝄫), ties to the
+  // spelling by scale degree (♭II stays D♭ in C major).
+  const sig = keySignature(key);
+  const tones = QUALITIES[c.quality].tones;
+  const costOf = (r: Pitch) =>
+    tones.reduce((sum, iv) => {
+      const t = transpose(r, IV[iv][0], IV[iv][1]);
+      const a = Math.abs(t.acc);
+      return sum + (a >= 2 ? 3 : t.acc !== sig[t.letter] ? 1 : 0);
+    }, 0);
+  let best = respell(theory);
+  let bestCost = costOf(best) - (Math.abs(theory.acc) <= 1 ? 0.5 : 0);
+  for (const cand of enharmonics(theory)) {
+    const k = costOf(cand);
+    if (k < bestCost) {
+      best = cand;
+      bestCost = k;
+    }
+  }
+  return best;
+}
+
+/** Accidental per letter (C..B) in the key signature. */
+function keySignature(key: Key): number[] {
+  const out = [0, 0, 0, 0, 0, 0, 0];
+  for (let d = 0; d < 7; d++) {
+    const p = scaleDegree(key.tonic, key.mode === 'major' ? 'major' : 'naturalMinor', d, 4);
+    out[p.letter] = p.acc;
+  }
+  return out;
+}
+
+/** Spellings of the same key with at most one sharp or flat. */
+function enharmonics(p: Pitch): Pitch[] {
+  const m = midiOf(p);
+  const out: Pitch[] = [];
+  for (let l = 0; l < 7; l++) {
+    const acc = mod(m - LETTER_PC[l] + 6, 12) - 6;
+    if (Math.abs(acc) > 1) continue;
+    out.push({ letter: l, acc, octave: Math.floor((m - LETTER_PC[l] - acc) / 12) - 1 });
+  }
+  return out;
 }
 
 const LETTER_PC = [0, 2, 4, 5, 7, 9, 11];
@@ -49,7 +93,8 @@ function respell(p: Pitch): Pitch {
 function diatonic(key: Key, deg: number, seventh: boolean): HChord {
   const d = mod(deg, 7);
   const table = key.mode === 'major' ? (seventh ? MAJOR_7THS : MAJOR_TRIADS) : seventh ? MINOR_7THS : MINOR_TRIADS;
-  return { deg: d, semis: baseSemis(key)[d], quality: table[d] };
+  // In minor the dominant leads to a minor tonic: its ii is half-diminished (iiø7–V7–i).
+  return { deg: d, semis: baseSemis(key)[d], quality: table[d], toMinor: key.mode === 'minor' && d === 4 ? true : undefined };
 }
 
 const at = (h: HChord, steps: number, semis: number, quality: Quality, toMinor?: boolean): HChord => ({
@@ -60,7 +105,12 @@ const at = (h: HChord, steps: number, semis: number, quality: Quality, toMinor?:
 });
 
 const same = (a: HChord, b: HChord) => a.semis === b.semis && a.quality === b.quality;
-const isTonic = (h: HChord) => h.deg === 0 && h.semis === 0;
+const TONIC_MAJOR: Quality[] = ['maj', 'maj7', 'maj6', 'maj9'];
+const TONIC_MINOR: Quality[] = ['min', 'm7', 'm6', 'm9'];
+/** The tonic chord itself (not just any chord on the first degree, e.g. a ø7 there is a ii of something). */
+const isTonicOf = (key: Key, h: HChord) => h.deg === 0 && h.semis === 0 && (key.mode === 'major' ? TONIC_MAJOR : TONIC_MINOR).includes(h.quality);
+/** The diatonic chord on that degree (not a chromatic one on the same letter, e.g. ♯iv). */
+const onDegree = (key: Key, h: HChord, d: number) => h.deg === d && h.semis === baseSemis(key)[d];
 
 interface Rule {
   w: number;
@@ -81,10 +131,10 @@ function predecessors(key: Key, h: HChord, level: Level): Rule[] {
   }
   // 2. Plagal / stepwise moves for the simple levels.
   if (level <= 3) {
-    if (isTonic(h)) out.push({ w: level === 1 ? 2.5 : 1, nodes: [diatonic(key, 3, sev)] });
-    if (h.deg === 4 && h.semis === 7) out.push({ w: level === 1 ? 2.5 : 1, nodes: [diatonic(key, 3, sev)] });
-    if (h.deg === 3) out.push({ w: 1.5, nodes: [diatonic(key, 5, sev)] }, { w: 1, nodes: [diatonic(key, 0, sev)] });
-    if (h.deg === 5) out.push({ w: 1.5, nodes: [diatonic(key, 0, sev)] });
+    if (isTonicOf(key, h)) out.push({ w: level === 1 ? 2.5 : 1, nodes: [diatonic(key, 3, sev)] });
+    if (onDegree(key, h, 4)) out.push({ w: level === 1 ? 2.5 : 1, nodes: [diatonic(key, 3, sev)] });
+    if (onDegree(key, h, 3)) out.push({ w: 1.5, nodes: [diatonic(key, 5, sev)] }, { w: 1, nodes: [diatonic(key, 0, sev)] });
+    if (onDegree(key, h, 5)) out.push({ w: 1.5, nodes: [diatonic(key, 0, sev)] });
   }
   // 3. Secondary dominants: any non-diminished chord can be approached by its own V7.
   if (level >= 3 && !dimLike) {
@@ -101,11 +151,11 @@ function predecessors(key: Key, h: HChord, level: Level): Rule[] {
   // 5. Tritone substitution of the dominant a fifth above.
   if (level >= 4 && !dimLike) out.push({ w: 1.2, nodes: [at(h, 1, 1, 'dom7', hMinor)] });
   // 6. Backdoor ii–V into the tonic.
-  if (level >= 4 && isTonic(h) && key.mode === 'major') {
+  if (level >= 4 && isTonicOf(key, h) && key.mode === 'major') {
     out.push({ w: 1, nodes: [{ deg: 3, semis: 5, quality: 'm7' }, { deg: 6, semis: 10, quality: 'dom7' }] });
   }
   // 7. Modal interchange: iv and ♭VI before the tonic or V.
-  if (level >= 4 && key.mode === 'major' && (isTonic(h) || (h.deg === 4 && h.semis === 7))) {
+  if (level >= 4 && key.mode === 'major' && (isTonicOf(key, h) || onDegree(key, h, 4))) {
     out.push({ w: 0.8, nodes: [{ deg: 3, semis: 5, quality: 'm6' }] }, { w: 0.6, nodes: [{ deg: 5, semis: 8, quality: 'maj7' }] });
   }
   // 8. Coltrane: approach a major chord from the key a major third above, via its V7.
@@ -132,7 +182,7 @@ export function generateProgression(key: Key, level: Level, length: number, rng:
     const head = seq[0];
     const opts = predecessors(key, head, level).filter((r) => !same(r.nodes[r.nodes.length - 1], head));
     if (!opts.length) {
-      if (isTonic(head)) break;
+      if (isTonicOf(key, head)) break;
       seq = [tonicChord(key, level, rng), ...seq];
       continue;
     }
@@ -158,9 +208,12 @@ export function generateProgression(key: Key, level: Level, length: number, rng:
 
 const NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 export function romanOf(key: Key, c: HChord): string {
-  const alt = mod(c.semis - baseSemis(key)[c.deg] + 6, 12) - 6;
+  // Degree and alteration of the root as written (a respelled root changes its numeral: C7 in E♭ is VI7).
+  const r = rootOf(key, c);
+  const deg = mod(r.letter - key.tonic.letter, 7);
+  const alt = mod(pcOf(r) - pcOf(key.tonic) - baseSemis(key)[deg] + 6, 12) - 6;
   const prefix = alt < 0 ? '♭'.repeat(-alt) : '♯'.repeat(alt);
-  let n = NUMERALS[c.deg];
+  let n = NUMERALS[deg];
   if (isMinorish(c.quality)) n = n.toLowerCase();
   const suffix: Record<Quality, string> = {
     maj: '', min: '', dim: '°', aug: '+', maj7: 'maj7', maj6: '6', maj9: 'maj9', m7: '7', m9: '9', m6: '6',
@@ -171,6 +224,11 @@ export function romanOf(key: Key, c: HChord): string {
 
 export function symbolOf(key: Key, c: HChord): string {
   return chordSymbol(rootOf(key, c), c.quality);
+}
+
+/** Voicing styles that play the plain 7th chord (no 9ths, 13ths or altered tones). */
+export function voicedQuality(q: Quality, style: VoicingStyle): Quality {
+  return style === 'seventh' || style === 'drop2' ? SEVENTH_OF[q] ?? q : q;
 }
 
 // ---------------------------------------------------------------- Voicings
@@ -236,6 +294,12 @@ function bassRoot(root: Pitch): Pitch {
 
 /** Voice a chord, moving as little as possible from the previous voicing. */
 export function voice(root: Pitch, q: Quality, style: VoicingStyle, prev: Voicing | null, opts: { inversion?: number; basic?: boolean } = {}): Voicing {
+  // As on a lead sheet: a double sharp or flat in a voicing is written as its plain enharmonic (G, not F𝄪).
+  const v = voiceRaw(root, q, style, prev, opts);
+  return { lh: v.lh.map(respell), rh: v.rh.map(respell) };
+}
+
+function voiceRaw(root: Pitch, q: Quality, style: VoicingStyle, prev: Voicing | null, opts: { inversion?: number; basic?: boolean } = {}): Voicing {
   const def = QUALITIES[q];
   const prevRh = prev ? prev.rh.map(midiOf) : null;
   if (opts.basic && style === 'triad') {
@@ -266,7 +330,10 @@ export function voice(root: Pitch, q: Quality, style: VoicingStyle, prev: Voicin
       const lhC = lhForms.map((f) => stackUp(root, f, bass.octave));
       const lh = choose(lhC, prevLh, 48);
       const usedSeventh = midiOf(lh[1]) - midiOf(lh[0]) >= 9;
-      const top: IntervalName = def.tones.includes('M9') ? 'M9' : def.tones.includes('A9') ? 'A9' : def.tones.includes('m9') ? 'm9' : def.tones.includes('M13') ? 'M13' : 'P5';
+      // Colour tone on top: the written tension (13 for a 13th chord), else the chord's own fifth (♭5 in ø7).
+      const fifth: IntervalName = def.tones.includes('d5') ? 'd5' : def.tones.includes('A5') ? 'A5' : 'P5';
+      const top: IntervalName =
+        q === 'dom13' ? 'M13' : def.tones.includes('M9') ? 'M9' : def.tones.includes('A9') ? 'A9' : def.tones.includes('m9') ? 'm9' : def.tones.includes('M13') ? 'M13' : fifth;
       const rhTones: IntervalName[] = [usedSeventh ? third : seventh, top];
       const rh = choose(candidates(root, [rhTones, [...rhTones].reverse()], 55, 79), prevRh, 65);
       return { lh, rh };

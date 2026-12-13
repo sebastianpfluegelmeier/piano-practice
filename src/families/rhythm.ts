@@ -1,5 +1,5 @@
 import { type Rng, pick, weighted } from '../rng';
-import { keyDifficulty, keyLabel, makeKey, pitch, scaleDegree, addInterval, midiOf, type Key, type Pitch } from '../theory';
+import { keyDifficulty, keyLabel, makeKey, pitch, scaleDegree, addInterval, midiOf, pcOf, type Key, type Pitch } from '../theory';
 import { type Family, Seq, sampleKey } from './common';
 
 /** A rhythm cell spans `span` beats; notes are [offset, duration] pairs; rest = no note. */
@@ -181,6 +181,8 @@ export const rhythm: Family<RhythmP> = {
     const bars = 4;
     const key = p.melody && p.key ? p.key : makeKey('C', 'major');
     const deg = (d: number, o: number) => scaleDegree(key.tonic, 'major', d, o);
+    // LH five-finger position inside the bass staff: from G upwards it starts an octave lower.
+    const lhOct = pcOf(key.tonic) >= 7 ? 2 : 3;
     if (p.poly !== 'none') {
       const [r, l] = p.poly === '3:2' ? [3, 2] : [4, 3];
       for (let beat = 0; beat < bars * 4; beat++) {
@@ -224,7 +226,7 @@ export const rhythm: Family<RhythmP> = {
         // LH: steady quarters on the root of each bar's chord (five-finger position: 5 = tonic, 2 = IV, 1 = V).
         for (let b = 0; b < bars * 4; b++) {
           const root = plan[Math.floor(b / 4)];
-          if (p.melody) seq.add('L', deg(root, 3), b, 1, { finger: 5 - root });
+          if (p.melody) seq.add('L', deg(root, lhOct), b, 1, { finger: 5 - root });
           else seq.add('L', lhP, b, 1);
         }
       }
@@ -285,27 +287,81 @@ export const coordination: Family<CoordP> = {
     const bpb = p.lh === 'waltz' ? 3 : 4;
     const bars = 4;
     const coin = rng();
-    // Beginners: I–IV–V–I only, so the left hand stays between C3 and D4.
-    const prog = p.basic || coin < 0.5 ? [0, 3, 4, 0] : [0, 5, 3, 4];
+    // Four bars that end on the tonic (I–IV–V–I, I–vi–V–I or I–ii–V–I). Beginners: I–IV–V–I only, so
+    // the left hand stays between C3 and D4.
+    const prog = p.basic || coin < 0.5 ? [0, 3, 4, 0] : coin < 0.75 ? [0, 5, 4, 0] : [0, 1, 4, 0];
     const scaleP = (d: number, o: number): Pitch => scaleDegree(p.key.tonic, 'major', d, o);
     const triad = (d: number, o: number) => [scaleP(d, o), scaleP(d + 2, o), scaleP(d + 4, o)];
     const lhArt = p.contrast ? ('legato' as const) : undefined;
+    // Chord shapes (block chords, and the chords of waltz and stride): beginners play root position;
+    // otherwise each chord takes the inversion nearest to the one before (I – IV6/4 – V6 – I), so the hand
+    // stays in one place, as accompaniments are played.
+    let prevShape: Pitch[] | null = null;
+    const shape = (d: number, lo: number, rootPos = false): Pitch[] => {
+      const root = triad(d, lo);
+      // Beginners, the first chord and the final one: root position.
+      if (p.basic || !prevShape || rootPos) return (prevShape = root);
+      const prev = prevShape.map(midiOf);
+      let best = root;
+      let bestCost = Infinity;
+      // Chord tones as scale degrees from the root, over two octaves: an inversion is three in a row.
+      const tones = [d, d + 2, d + 4, d + 7, d + 9];
+      for (let inv = 0; inv < 3; inv++) {
+        for (const o of [lo - 1, lo, lo + 1]) {
+          const ps = [scaleP(tones[inv], o), scaleP(tones[inv + 1], o), scaleP(tones[inv + 2], o)];
+          const ms = ps.map(midiOf);
+          if (ms[0] < 45 || ms[2] > 62) continue; // A2 … D4
+          const cost = ms.reduce((a, m, i) => a + Math.abs(m - prev[i]), 0);
+          if (cost < bestCost) {
+            bestCost = cost;
+            best = ps;
+          }
+        }
+      }
+      return (prevShape = best);
+    };
     prog.forEach((d, bar) => {
       const b0 = bar * bpb;
       // Keep the accompaniment low: roots above G3 move down an octave.
       const lo = midiOf(scaleP(d, 3)) > 55 ? 2 : 3;
       const [r, t, f] = triad(d, lo);
-      const add = (ps: Pitch[], off: number, dur: number, finger?: number) => seq.chord('L', ps, b0 + off, dur, { art: lhArt, finger });
+      // Single notes get the pattern's finger; close triads the standard left-hand fingering (5-3-1,
+      // second inversion 5-2-1), open chords 5-2-1 / 5-1.
+      const add = (ps: Pitch[], off: number, dur: number, finger?: number) => {
+        if (ps.length === 1) return seq.chord('L', ps, b0 + off, dur, { art: lhArt, finger });
+        const sorted = [...ps].sort((x, y) => midiOf(x) - midiOf(y));
+        const ms = sorted.map(midiOf);
+        const fs = ps.length === 2 ? [5, 1] : ms[2] - ms[0] > 9 ? [5, 2, 1] : ms[1] - ms[0] >= 5 ? [5, 2, 1] : [5, 3, 1];
+        sorted.forEach((x, i) => seq.add('L', x, b0 + off, dur, { art: lhArt, finger: fs[i] }));
+      };
+      // The last bar closes: a held tonic chord (open fifth for root–fifth, open octave for broken octaves).
+      if (bar === prog.length - 1 && (p.lh === 'rootFifth' || p.lh === 'alberti' || p.lh === 'broken')) {
+        if (p.lh === 'rootFifth') add([r, f], 0, bpb);
+        else if (p.lh === 'broken') add([r, f, addInterval(r, 'P8')], 0, bpb);
+        else add([r, t, f], 0, bpb);
+        return;
+      }
       switch (p.lh) {
-        case 'block': add([r, t, f], 0, bpb); break;
+        case 'block': add(shape(d, lo, bar === prog.length - 1), 0, bpb); break;
         case 'rootFifth': [r, f, r, f].forEach((x, i) => add([x], i, 1, i % 2 ? 1 : 5)); break;
-        case 'alberti': [r, f, t, f, r, f, t, f].forEach((x, i) => add([x], i * 0.5, 0.5, [5, 1, 3, 1][i % 4])); break;
-        case 'broken': [r, f, addInterval(r, 'P8'), f, r, f, addInterval(r, 'P8'), f].forEach((x, i) => add([x], i * 0.5, 0.5, [5, 2, 1, 2][i % 4])); break;
-        case 'stride':
-          add([addInterval(r, 'P1', -1)], 0, 1); add([r, t, f], 1, 1);
-          add([addInterval(f, 'P1', -1)], 2, 1); add([r, t, f], 3, 1);
+        case 'alberti': {
+          // Alberti on the voice-led chord shape (lowest, top, middle, top), as in a sonatina.
+          const [x, y, z] = shape(d, lo);
+          [x, z, y, z, x, z, y, z].forEach((n, i) => add([n], i * 0.5, 0.5, [5, 1, 3, 1][i % 4]));
           break;
-        case 'waltz': add([addInterval(r, 'P1', -1)], 0, 1); add([r, t, f], 1, 1); add([r, t, f], 2, 1); break;
+        }
+        case 'broken': [r, f, addInterval(r, 'P8'), f, r, f, addInterval(r, 'P8'), f].forEach((x, i) => add([x], i * 0.5, 0.5, [5, 2, 1, 2][i % 4])); break;
+        case 'stride': {
+          const c = shape(d, lo, bar === prog.length - 1);
+          add([addInterval(r, 'P1', -1)], 0, 1, 5); add(c, 1, 1);
+          add([addInterval(f, 'P1', -1)], 2, 1, 5); add(c, 3, 1);
+          break;
+        }
+        case 'waltz': {
+          const c = shape(d, lo, bar === prog.length - 1);
+          add([addInterval(r, 'P1', -1)], 0, 1, 5); add(c, 1, 1); add(c, 2, 1);
+          break;
+        }
       }
     });
     // RH melody: rhythm cells, random walk, chord tones on strong onsets, ending on the tonic.
@@ -315,26 +371,44 @@ export const coordination: Family<CoordP> = {
     // the scale, so it stays above the left-hand chords (which reach up to about D4).
     const LOW = 2, HIGH = 9;
     let cur = weighted(rng, [{ item: 2, w: 1 }, { item: 4, w: 1 }, { item: 7, w: 1 }]);
-    for (const n of line) {
+    let dir = rng() < 0.5 ? 1 : -1;
+    const midiAt = (d: number) => midiOf(scaleP(d, 4));
+    const tritone = (a: number, b: number) => Math.abs(midiAt(a) - midiAt(b)) % 12 === 6;
+    const played: number[] = [];
+    line.forEach((n, k) => {
       const bar = Math.floor(n.off / bpb);
       const chordRoot = prog[bar];
       const onBeat = Math.abs(n.off - Math.round(n.off)) < 1e-6;
-      const tones = [chordRoot, chordRoot + 2, chordRoot + 4, chordRoot + 7, chordRoot - 3, chordRoot - 5].filter((x) => x >= LOW && x <= HIGH);
+      const tones = [chordRoot, chordRoot + 2, chordRoot + 4, chordRoot + 7, chordRoot - 3, chordRoot - 5]
+        .filter((x) => x >= LOW && x <= HIGH && !tritone(x, cur));
+      const thrice = (x: number) => played.length >= 2 && played[played.length - 1] === x && played[played.length - 2] === x;
       let next: number;
-      if (onBeat) {
-        const near = [...tones].sort((x, y) => Math.abs(x - cur) - Math.abs(y - cur));
-        next = near.length > 1 && rng() < 0.3 ? near[1] : near[0];
+      if (onBeat && tones.length) {
+        const near = [...tones].filter((x) => !thrice(x)).sort((x, y) => Math.abs(x - cur) - Math.abs(y - cur));
+        const pool = near.length ? near : tones;
+        next = pool.length > 1 && rng() < 0.3 ? pool[1] : pool[0];
       } else {
-        next = Math.min(HIGH, Math.max(LOW, cur + (rng() < 0.5 ? 1 : -1)));
+        // Passing and neighbour notes: keep going the same way most of the time, turn at the edges.
+        if (rng() < 0.3) dir = -dir;
+        next = cur + dir;
+        if (next > HIGH || next < LOW || tritone(next, cur)) {
+          dir = -dir;
+          next = cur + dir;
+        }
       }
+      // The last few notes head for the final tonic (degree 7), at most a third away from it.
+      const left = line.length - 1 - k;
+      if (left < 3 && Math.abs(7 - next) > 2 * (left + 1)) next = cur + Math.sign(7 - cur) * Math.min(2, Math.abs(7 - cur));
+      if (next !== cur) dir = Math.sign(next - cur);
       cur = next;
+      played.push(cur);
       let tuplet;
       if (n.tuplet) {
         if (!tups.has(n.tuplet.group)) tups.set(n.tuplet.group, seq.newTuplet(n.tuplet.n, n.tuplet.span));
         tuplet = tups.get(n.tuplet.group);
       }
       seq.add('R', scaleP(cur, 4), n.off, n.dur, { tuplet, art: p.contrast ? 'staccato' : undefined });
-    }
+    });
     seq.add('R', scaleP(7, 4), (bars - 1) * bpb, bpb);
     const lhName: Record<LhPattern, string> = {
       block: 'block chords', rootFifth: 'root–fifth', alberti: 'Alberti bass', broken: 'broken octaves', stride: 'stride', waltz: 'waltz bass',

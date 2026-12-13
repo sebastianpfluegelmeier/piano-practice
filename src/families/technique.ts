@@ -1,10 +1,10 @@
 import { pick, weighted } from '../rng';
 import {
-  keyDifficulty, keyLabel, scaleDegree, addInterval, midiOf, pitchName,
+  keyDifficulty, keyLabel, scaleDegree, addInterval, midiOf, pitchName, pcOf,
   type Key, type Pitch, type ScaleType, type IntervalName,
 } from '../theory';
 import { type Family, Seq, sampleKey, handsLabel } from './common';
-import { scaleFinger, arpFinger, arp7Finger } from '../fingering';
+import { scaleFinger, arpFinger, arp7Finger, arpRoot } from '../fingering';
 
 /** Pitch classes of the black keys. */
 const BLACK_PC = [1, 3, 6, 8, 10];
@@ -118,9 +118,11 @@ export const scale: Family<ScaleP> = {
       up(0, n, (i) => [i, i]);
       up(n, 0, (i) => [i, i]);
     }
-    // Octaves: parallel hands two octaves apart keeps notation readable.
-    const rhOct = 4;
-    const lhOct = !p.basic && (p.pattern === 'parallel' || p.pattern === 'russian') ? 2 : 3;
+    // Octaves: parallel hands two octaves apart keeps notation readable. Two-octave runs on A, B♭ and B
+    // start an octave lower (else the right hand climbs to B6 and the left hand ends three octaves away).
+    const low = (O === 2 || p.pattern === 'russian') && p.pattern !== 'contrary' && pcOf(p.key.tonic) >= 9 ? 1 : 0;
+    const rhOct = 4 - low;
+    const lhOct = (!p.basic && (p.pattern === 'parallel' || p.pattern === 'russian') ? 2 : 3) - low;
     const seq = new Seq();
     const d = 1 / p.sub;
     const maxH = Math.max(...pairs.map(([r]) => Math.abs(r)));
@@ -203,7 +205,7 @@ export const arpeggio: Family<ArpP> = {
   maxReps: 4,
   build(p) {
     const tones = ARP_TONES[p.chord];
-    const root = p.key.tonic;
+    const root = arpRoot(p.key, p.chord);
     const notes: [IntervalName, number][] = [];
     for (let o = 0; o < p.octaves; o++) for (const t of tones) notes.push([t, o]);
     notes.push(['P1', p.octaves]);
@@ -211,30 +213,42 @@ export const arpeggio: Family<ArpP> = {
     const seq = new Seq();
     const g = p.grouping;
     const d = 1 / g;
-    const end = endBeat((notes.length - 1) * d);
+    // Onsets: an even grid; in triplets the last note moves to the next beat (a 7th chord has 8n + 1
+    // notes, which would end inside a triplet), the notes before it fill their triplet.
+    const onsets = notes.map((_, i) => i * d);
+    const last = notes.length - 1;
+    if (g === 3 && last % 3 !== 0) onsets[last] = Math.ceil(last / 3);
+    const end = endBeat(onsets[last]);
+    // Two-octave arpeggios on A, B♭, B start an octave lower, so the top stays near the staff.
+    const rhOct = p.octaves === 2 && pcOf(root) >= 9 ? 3 : 4;
+    const lhOct = p.hands === 'L' || p.basic ? 3 : rhOct - 2;
     const at = (iv: IntervalName, o: number, oct: number): Pitch => addInterval({ ...root, octave: oct }, iv, o);
     let tup = seq.newTuplet(3, 1);
     notes.forEach(([iv, o], i) => {
-      const beat = i * d;
-      const last = i === notes.length - 1;
-      const dur = last ? end - beat : d;
-      if (g === 3 && !last && i % 3 === 0) tup = seq.newTuplet(3, 1);
+      const beat = onsets[i];
+      const isLast = i === last;
+      const dur = isLast ? end - beat : onsets[i + 1] - beat;
+      // A triplet that holds a single note (the rest of it moved to the final beat) is a plain quarter.
+      const tripletStart = Math.floor(i / 3) * 3;
+      const lone = g === 3 && !isLast && i === tripletStart && onsets[i + 1] - beat > 1 - 1e-6;
+      if (g === 3 && !isLast && i % 3 === 0) tup = seq.newTuplet(3, 1);
       const accent = g > 1 && i % g === 0;
-      const opts = { level: accent ? 1.3 : 1, accent, art: 'legato' as const, tuplet: g === 3 && !last ? tup : undefined };
+      const opts = { level: accent ? 1.3 : 1, accent, art: 'legato' as const, tuplet: g === 3 && !isLast && !lone ? tup : undefined };
       const tone = tones.indexOf(iv);
       const lowest = o === 0 && tone === 0;
       const highest = o === p.octaves;
       const fing = (h: 'R' | 'L') =>
         tones.length === 3
           ? arpFinger(p.key, h, (tone === -1 ? 0 : tone) as 0 | 1 | 2, lowest, highest)
-          : arp7Finger(p.key, h, (tone === -1 ? 0 : tone) as 0 | 1 | 2 | 3, lowest, highest);
-      if (p.hands !== 'L') seq.add('R', at(iv, o, 4), beat, dur, { ...opts, finger: fing('R') });
-      if (p.hands !== 'R') seq.add('L', at(iv, o, p.hands === 'L' || p.basic ? 3 : 2), beat, dur, { ...opts, finger: fing('L') });
+          : arp7Finger(root, h, (tone === -1 ? 0 : tone) as 0 | 1 | 2 | 3, lowest, highest);
+      if (p.hands !== 'L') seq.add('R', at(iv, o, rhOct), beat, dur, { ...opts, finger: fing('R') });
+      if (p.hands !== 'R') seq.add('L', at(iv, o, lhOct), beat, dur, { ...opts, finger: fing('L') });
     });
     const name = { maj: 'major', min: 'minor', dom7: 'dominant 7th', dim7: 'diminished 7th' }[p.chord];
+    const inKey = p.chord === 'dom7' ? ` (V7 of ${keyLabel(p.key)})` : p.chord === 'dim7' ? ` (vii°7 of ${keyLabel(p.key)})` : '';
     return {
       title: 'Arpeggio',
-      subtitle: `${keyLabel(p.key).split(' ')[0]} ${name} · ${handsLabel(p.hands)} · ${g === 1 ? 'quarter notes' : `groups of ${g}`} · ${p.octaves} oct.`,
+      subtitle: `${pitchName(root)} ${name}${inKey} · ${handsLabel(p.hands)} · ${g === 1 ? 'quarter notes' : `groups of ${g}`} · ${p.octaves} oct.`,
       instructions:
         g === 1
           ? 'One note per beat, all evenly loud. Keep the fingers on their keys of the chord; the thumb passes under (or finger 3 crosses over) on the way to the next octave.'
@@ -343,19 +357,34 @@ export const thirds: Family<ThirdsP> = {
     steps.push(0);
     const d = 0.5;
     const end = endBeat((steps.length - 1) * d);
+    // Fingering (right hand, lower/upper finger): 1-3 and 2-4 alternate. Going up the thumb passes under
+    // 2, going down 2 crosses over the thumb, so the thumb's line stays connected; the other line lifts
+    // at the crossing. The left hand mirrors it (its thumb plays the upper line).
+    const ASC: [number, number][] = [[1, 3], [2, 4], [1, 3], [2, 4]];
+    const DESC: [number, number][] = [[2, 4], [1, 3], [2, 4], [1, 3]];
+    const rhF = (i: number, up: boolean): [number, number] => (i === steps.length - 1 ? [1, 3] : (up ? ASC : DESC)[i % 4]);
+    const lhF = (i: number, up: boolean): [number, number] => {
+      const [a, b] = i === steps.length - 1 ? [1, 3] : (up ? DESC : ASC)[i % 4];
+      return [b, a];
+    };
+    const two = (hand: 'R' | 'L', lo: Pitch, hi: Pitch, f: [number, number], beat: number, dur: number, art: 'normal' | 'legato') => {
+      seq.add(hand, lo, beat, dur, { art, finger: f[0] });
+      seq.add(hand, hi, beat, dur, { art, finger: f[1] });
+    };
     steps.forEach((s, i) => {
       const beat = i * d;
       const last = i === steps.length - 1;
       const dur = last ? end - beat : d;
       const art = last ? 'normal' as const : 'legato' as const;
-      if (p.hands !== 'L') seq.chord('R', [deg(p.key, 'major', s, 4), deg(p.key, 'major', s + 2, 4)], beat, dur, { art });
-      if (p.hands === 'L' || p.hands === 'parallel') seq.chord('L', [deg(p.key, 'major', s, 3), deg(p.key, 'major', s + 2, 3)], beat, dur, { art });
-      if (p.hands === 'contrary') seq.chord('L', [deg(p.key, 'major', 7 - s - 2, 2), deg(p.key, 'major', 7 - s, 2)], beat, dur, { art });
+      const up = i < 16; // four groups up, then three down
+      if (p.hands !== 'L') two('R', deg(p.key, 'major', s, 4), deg(p.key, 'major', s + 2, 4), rhF(i, up), beat, dur, art);
+      if (p.hands === 'L' || p.hands === 'parallel') two('L', deg(p.key, 'major', s, 3), deg(p.key, 'major', s + 2, 3), lhF(i, up), beat, dur, art);
+      if (p.hands === 'contrary') two('L', deg(p.key, 'major', 7 - s - 2, 2), deg(p.key, 'major', 7 - s, 2), lhF(i, !up), beat, dur, art);
     });
     return {
       title: 'Legato thirds',
       subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)}`,
-      instructions: 'Groups of four thirds, each group one step higher. Both notes of a third land together; connect each third to the next with no gap.',
+      instructions: 'Groups of four thirds, each group one step higher. Fingers 1-3 and 2-4 alternate: the line played by the thumb stays connected through the crossing, the other line lifts briefly there. Both notes of a third land together.',
       params: { hands: p.hands },
       key: p.key,
       beatsPerBar: BPB,
@@ -401,10 +430,17 @@ export const ricochet: Family<RicochetP> = {
       }
       const tupR = seq.newTuplet(3, 1);
       const tupL = seq.newTuplet(3, 1);
+      // The hand keeps one shape: thumb and 5 (4 when the outer note is a black key).
+      const sixth = (hand: 'R' | 'L', oct: number, beat: number, dur: number, tuplet?: { id: number; n: number; span: number }) => {
+        const lo = deg(p.key, 'major', s, oct);
+        const hi = deg(p.key, 'major', s + 5, oct);
+        const outer = (x: Pitch) => (BLACK_PC.includes(pcOf(x)) ? 4 : 5);
+        seq.add(hand, lo, beat, dur, { art: 'staccato', tuplet, finger: hand === 'R' ? 1 : outer(lo) });
+        seq.add(hand, hi, beat, dur, { art: 'staccato', tuplet, finger: hand === 'R' ? outer(hi) : 1 });
+      };
       for (const o of onsets) {
-        const art = 'staccato' as const;
-        if (p.hands !== 'L') seq.chord('R', [deg(p.key, 'major', s, 4), deg(p.key, 'major', s + 5, 4)], b0 + o.beat, o.dur, { art, tuplet: o.tup ? tupR : undefined });
-        if (p.hands !== 'R') seq.chord('L', [deg(p.key, 'major', s, p.hands === 'L' ? 3 : 2), deg(p.key, 'major', s + 5, p.hands === 'L' ? 3 : 2)], b0 + o.beat, o.dur, { art, tuplet: o.tup ? tupL : undefined });
+        if (p.hands !== 'L') sixth('R', 4, b0 + o.beat, o.dur, o.tup ? tupR : undefined);
+        if (p.hands !== 'R') sixth('L', p.hands === 'L' ? 3 : 2, b0 + o.beat, o.dur, o.tup ? tupL : undefined);
       }
     });
     return {
@@ -434,33 +470,47 @@ export const octaves: Family<OctP> = {
     return {
       key: sampleKey(ctx),
       hands: pick(ctx.rng, ['R', 'L', 'parallel'] as const),
-      octaves: pick(ctx.rng, [1, 2] as const),
+      octaves: 1,
       sub: pick(ctx.rng, [1, 2] as const),
     };
   },
-  structural: (p) => 1.8 + { R: 0, L: 0.15, parallel: 0.6 }[p.hands] + (p.octaves - 1) * 0.4 + keyDifficulty(p.key),
+  structural: (p) => 1.8 + { R: 0, L: 0.15, parallel: 0.6 }[p.hands] + keyDifficulty(p.key),
   density: (p) => p.sub,
   tempo: { ref: 2, slope: 1.6, min: 40, max: 180 },
   maxReps: 2,
   build(p) {
     const seq = new Seq();
-    const n = 7 * p.octaves;
+    // One octave: in octaves a two-octave scale spans three octaves of keys, far above the staff.
+    const n = 7;
     const steps: number[] = [];
     for (let i = 0; i <= n; i++) steps.push(i);
     for (let i = n - 1; i >= 0; i--) steps.push(i);
     const d = 1 / p.sub;
     const end = endBeat((steps.length - 1) * d);
+    // Registers near the staves: high tonics start an octave lower (the right hand alone from G).
+    const pc = pcOf(p.key.tonic);
+    const rhOct = pc >= 9 || (p.hands === 'R' && pc >= 7) ? 3 : 4;
+    const lhOct = pc >= 9 ? 1 : 2;
+    const outer = (x: Pitch) => (BLACK_PC.includes(pcOf(x)) ? 4 : 5);
     steps.forEach((s, i) => {
       const beat = i * d;
       const dur = i === steps.length - 1 ? end - beat : d;
-      if (p.hands !== 'L') seq.chord('R', [deg(p.key, 'major', s, 4), deg(p.key, 'major', s + 7, 4)], beat, dur);
+      if (p.hands !== 'L') {
+        const lo = deg(p.key, 'major', s, rhOct);
+        const hi = deg(p.key, 'major', s + 7, rhOct);
+        seq.add('R', lo, beat, dur, { finger: 1 });
+        seq.add('R', hi, beat, dur, { finger: outer(hi) });
+      }
       if (p.hands !== 'R') {
-        seq.chord('L', [deg(p.key, 'major', s, 2), deg(p.key, 'major', s + 7, 2)], beat, dur);
+        const lo = deg(p.key, 'major', s, lhOct);
+        const hi = deg(p.key, 'major', s + 7, lhOct);
+        seq.add('L', lo, beat, dur, { finger: outer(lo) });
+        seq.add('L', hi, beat, dur, { finger: 1 });
       }
     });
     return {
       title: 'Octave scale',
-      subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · ${p.octaves} oct. · ${p.sub === 2 ? 'eighths' : 'quarters'}`,
+      subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)} · ${p.sub === 2 ? 'eighths' : 'quarters'}`,
       instructions: 'Thumb and 5 (or 4 on black keys) fixed in shape; the wrist moves the hand. Both notes of each octave together.',
       params: { hands: p.hands, octaves: p.octaves, sub: p.sub },
       key: p.key,
@@ -568,8 +618,10 @@ export const rotation: Family<RotP> = {
         if (hand === 'L' && p.hands === 'R') continue;
         const fh = hand === 'R' ? h + 1 : 5 - h;
         const fr = hand === 'R' ? r + 1 : 5 - r;
-        seq.add(hand, deg(p.key, 'major', h, oct), b0, 2, { voice: 1, hold: true, finger: fh });
-        for (let x = 1; x <= 3; x++) seq.add(hand, deg(p.key, 'major', r, oct), b0 + x * 0.5, 0.5, { finger: fr });
+        // The upper part is written stems up (voice 0), the lower one stems down: the voices never cross.
+        const heldUp = h > r;
+        seq.add(hand, deg(p.key, 'major', h, oct), b0, 2, { voice: heldUp ? 0 : 1, hold: true, finger: fh });
+        for (let x = 1; x <= 3; x++) seq.add(hand, deg(p.key, 'major', r, oct), b0 + x * 0.5, 0.5, { voice: heldUp ? 1 : 0, finger: fr });
       }
     });
     // Pad to 2, 4 or 8 bars with a held tonic.
@@ -636,8 +688,10 @@ export const independence: Family<IndP> = {
         if (hand === 'R' && p.hands === 'L') continue;
         if (hand === 'L' && p.hands === 'R') continue;
         const fing = (dd: number) => (hand === 'R' ? dd + 1 : 5 - dd);
-        seq.add(hand, deg(p.key, 'major', f, oct), b0, BPB, { voice: 1, hold: true, finger: fing(f) });
-        zig.forEach((dd, x) => seq.add(hand, deg(p.key, 'major', dd, oct), b0 + (x + 1) * d, d, { finger: fing(dd) }));
+        // Held note stems down, the others stems up; when the held note is the top one, the other way round.
+        const heldUp = f === 4;
+        seq.add(hand, deg(p.key, 'major', f, oct), b0, BPB, { voice: heldUp ? 0 : 1, hold: true, finger: fing(f) });
+        zig.forEach((dd, x) => seq.add(hand, deg(p.key, 'major', dd, oct), b0 + (x + 1) * d, d, { voice: heldUp ? 1 : 0, finger: fing(dd) }));
       }
     });
     return {
@@ -689,6 +743,11 @@ export const slurs: Family<SlurP> = {
         seq.add(hand, hi, i + 0.5, 0.5, { level: 0.7, art: 'staccato', finger: f2 });
       }
     });
+    // End on the tonic, not on the light second note.
+    for (const [hand, oct] of [['R', 4], ['L', 3]] as const) {
+      if ((hand === 'R' && p.hands === 'L') || (hand === 'L' && p.hands === 'R')) continue;
+      seq.add(hand, deg(p.key, 'major', 0, oct), steps.length, 1, { finger: hand === 'R' ? p.pair : 6 - p.pair });
+    }
     return {
       title: `Two-note slurs ${p.pair}-${p.pair + 1}`,
       subtitle: `${keyLabel(p.key)} · ${handsLabel(p.hands)}`,

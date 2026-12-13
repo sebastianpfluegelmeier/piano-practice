@@ -2,7 +2,7 @@
 // Scales: one octave ascending from the tonic, 8 numbers (tonic … tonic).
 // Sources: pianoscales.org (harmonic minor), University of Evansville scale/arpeggio sheet,
 // Baylor "Piano Basics" (major arpeggio LH groups).
-import { keyId, mod, type Key } from './theory';
+import { addInterval, keyId, mod, type Key, type Pitch } from './theory';
 import type { Hand } from './types';
 
 type Oct = [number, number, number, number, number, number, number, number];
@@ -85,9 +85,18 @@ export function arpFinger(key: Key, hand: Hand, tone: 0 | 1 | 2, lowest: boolean
   return tone === 0 ? (lowest ? t.lh[0] : t.lh[3]) : t.lh[tone];
 }
 
+/**
+ * Root of an arpeggio in a key: dominant 7ths are V7 of the major key (G7 in C major), diminished 7ths
+ * vii°7 of the harmonic minor key (G♯°7 in A minor), so every note belongs to the key signature.
+ */
+export function arpRoot(key: Key, chord: string): Pitch {
+  const t = { ...key.tonic, octave: 4 };
+  return chord === 'dom7' ? addInterval(t, 'P5') : chord === 'dim7' ? addInterval(t, 'M7') : t;
+}
+
 /** 4-note (7th chord) arpeggios: only for white-key roots, where 1-2-3-4 / 5-4-3-2-1 is standard. */
-export function arp7Finger(key: Key, hand: Hand, tone: 0 | 1 | 2 | 3, lowest: boolean, highest: boolean): number | undefined {
-  if (key.tonic.acc !== 0) return undefined;
+export function arp7Finger(root: Pitch, hand: Hand, tone: 0 | 1 | 2 | 3, lowest: boolean, highest: boolean): number | undefined {
+  if (root.acc !== 0) return undefined;
   if (hand === 'R') return tone === 0 ? (highest ? 5 : 1) : tone + 1;
   return tone === 0 ? (lowest ? 5 : 1) : 5 - tone;
 }

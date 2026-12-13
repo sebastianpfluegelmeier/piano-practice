@@ -56,8 +56,17 @@ function line(rng: Rng, key: Key, lo: number, hi: number, motion: number, tier: 
       : motion === 1
         ? [{ item: 1, w: 5 }, { item: 2, w: 3 }, { item: 0, w: 1 }]
         : [{ item: 1, w: 4 }, { item: 2, w: 3 }, { item: 3, w: 2 }, { item: 4, w: 2 }, { item: 5, w: 1 }, { item: 7, w: 1 }];
-  let cur = lo + Math.floor((hi - lo) / 2) + pick(rng, [-1, 0, 1]);
+  // Start on a note of the tonic chord near the middle of the range (a tune, not a random note).
+  const mid = lo + Math.floor((hi - lo) / 2) + pick(rng, [-1, 0, 1]);
+  const starts: number[] = [];
+  for (let x = lo; x <= hi; x++) if ([0, 2, 4].includes(degOf(x))) starts.push(x);
+  let cur = starts.length ? starts.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] : mid;
   let dir = rng() < 0.5 ? 1 : -1;
+  // Leaps of a tritone (and augmented 2nds in no major scale) are avoided: the 4th–7th degree pair.
+  const tritone = (a: number, b: number) => {
+    const da = degOf(a), db = degOf(b);
+    return Math.abs(a - b) > 1 && ((da === 3 && db === 6) || (da === 6 && db === 3));
+  };
   // Final note: the tonic nearest to the start (or the third/fifth if the range has no tonic).
   let goal = cur;
   for (const target of [0, 2, 4]) {
@@ -92,6 +101,7 @@ function line(rng: Rng, key: Key, lo: number, hi: number, motion: number, tier: 
     if (next > hi) next = cur - Math.min(maxStep, next - hi);
     if (next < lo) next = cur + Math.min(maxStep, lo - next);
     next = Math.max(lo, Math.min(hi, next));
+    if (k > 0 && tritone(cur, next)) next += next > cur ? -1 : 1;
     if (endOnTonic && k > 0) {
       // Keep the final note reachable in the allowed step sizes, and land on it.
       const rem = rhythm.length - 1 - k;

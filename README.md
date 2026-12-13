@@ -7,7 +7,7 @@ The app hands you one random exercise at a time, aimed slightly above your curre
 ## Exercise families
 
 **Technique** (after Jason Peterson's "top 10 daily exercises"):
-scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 4, thumb-under drills, legato thirds, wrist ricochet sixths, octave scales, trills per finger pair, wrist rotation, finger independence, two-note slurs.
+scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 4, thumb-under drills (the thumb only on white keys), legato thirds, wrist ricochet sixths, octave scales (one octave), trills per finger pair, wrist rotation, finger independence, two-note slurs.
 
 **Harmony**: chord voicings (triads → shells, rootless A/B, drop-2, altered dominants) and procedurally generated progressions. Progressions are built backwards from the tonic: each chord gets a "preparer" (diatonic fifth, ii of a dominant, secondary dominant, tritone sub, backdoor, Coltrane, chromatic ii–V) depending on the level, then voiced with minimal voice movement. In free-voicing mode only chord symbols are shown and any voicing with the right guide tones counts.
 
@@ -15,9 +15,14 @@ scales (up to the Russian contrary-motion pattern), arpeggios in groups of 3 or 
 
 ## Musical rules for generated material
 
-- Chord drills are short functional progressions in one key (triads → diatonic 7ths → secondary dominants → extensions), not random chords.
-- Rhythm tunes hold one chord tone per bar or half bar over a four-bar I–IV–V–I plan, with an A A B A rhythm form; the LH plays the chord roots.
-- Coordination melodies use chord tones on the beat and steps in between, within an octave, in the same phrase form.
+- Chord drills are short functional progressions in one key (triads → diatonic 7ths → secondary dominants → extensions), not random chords. In minor, ii–V uses the half-diminished ii. Chromatic roots are spelled so the chord needs the fewest accidentals in the key (B7, not C♭7); voicings never show double sharps or flats; the chord symbol names what is voiced (7th-chord and drop-2 voicings drop 9ths and 13ths). Close triads in the right hand are fingered 1-3-5 / 1-2-5 / 1-3-5.
+- Rhythm tunes hold one chord tone per bar or half bar over a four-bar I–IV–V–I plan, with an A A B A rhythm form; the LH plays the chord roots in a five-finger position inside the bass staff.
+- Coordination: four bars ending on the tonic (I–IV–V–I, I–vi–V–I, I–ii–V–I). The left-hand chords (block, waltz, stride, Alberti) take the inversion nearest the previous one (I – IV6/4 – V6 – I) with the standard fingering; beginners and the final chord use root position, and the last bar closes on a held chord. The melody uses chord tones on the beat and passing notes in between, without tritone leaps or three repeats, and leads to the final tonic.
+- Arpeggios: dominant 7ths are V7 of the major key and diminished 7ths vii°7 of the minor key, so all notes are in the key signature. In triplets a 7th-chord arpeggio ends on the beat (eighth + quarter in the last triplet).
+- Fixed hand shapes have fixed fingers: octaves and ricochet sixths 1-5 (1-4 on a black outer key), legato thirds 1-3 / 2-4 alternating.
+- Registers: two-octave scales and arpeggios on A, B♭ and B start an octave lower; octave scales are one octave; in two-voice drills the upper part is written stems up.
+- Canons: of several candidate tunes the one with the fewest clashes against its imitation on strong beats is used; Lydian canons imitate at the octave (its fifth below would be a tritone).
+- Sight-reading tunes start on a tonic-chord note and avoid tritone leaps.
 - Low-interval limit: left-hand shells below C3 use root + 7th only.
 
 ## Runs

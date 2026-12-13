@@ -1,10 +1,11 @@
 import { pick, weighted } from '../rng';
 import { keyDifficulty, keyLabel, makeKey, type Key, type Quality } from '../theory';
 import {
-  generateProgression, romanOf, rootOf, symbolOf, voice, chordPcs,
+  generateProgression, romanOf, rootOf, symbolOf, voice, chordPcs, voicedQuality,
   type Level, type VoicingStyle, type Voicing,
 } from '../harmony';
 import type { ChordLabel, ChordSlot } from '../types';
+import { midiOf, type Pitch } from '../theory';
 import { type Family, Seq, sampleKey } from './common';
 
 /** Number of chords in a sequence, and what each length adds to the difficulty. */
@@ -99,8 +100,10 @@ export const progression: Family<ProgP> = {
     const slots: ChordSlot[] = [];
     const times = chordTimes(chords.length, p.perBar);
     let prev: Voicing | null = null;
-    chords.forEach((c, i) => {
+    chords.forEach((c0, i) => {
       const { beat, dur } = times[i];
+      // The label names what is played: 7th-chord and drop-2 voicings leave out 9ths and 13ths.
+      const c = p.free ? c0 : { ...c0, quality: voicedQuality(c0.quality, p.style) };
       const root = rootOf(p.key, c);
       labels.push({ beat, text: symbolOf(p.key, c), roman: romanOf(p.key, c) });
       if (p.free) {
@@ -118,7 +121,7 @@ export const progression: Family<ProgP> = {
           seq.chord('R', v.rh, b + 1.5, 0.5, { art: 'staccato', accent: true });
         }
       } else {
-        seq.chordLong('R', v.rh, beat, dur, 4);
+        rhChord(seq, v.rh, beat, dur, p.style);
       }
     });
     const last = times[times.length - 1];
@@ -198,10 +201,11 @@ export const chords: Family<ChordP> = {
     const times = chordTimes(prog.length, p.perBar);
     let prev: Voicing | null = null;
     for (let i = 0; i < prog.length; i++) {
-      const root = rootOf(key, prog[i]);
-      const q = prog[i].quality;
+      const c = p.free ? prog[i] : { ...prog[i], quality: voicedQuality(prog[i].quality, p.style) };
+      const root = rootOf(key, c);
+      const q = c.quality;
       const { beat, dur } = times[i];
-      labels.push({ beat, text: symbolOf(key, prog[i]), roman: romanOf(key, prog[i]) });
+      labels.push({ beat, text: symbolOf(key, c), roman: romanOf(key, c) });
       if (p.free) {
         const { required, allowed } = chordPcs(root, q);
         slots.push({ beat, dur, root, quality: q, required, allowed });
@@ -210,7 +214,7 @@ export const chords: Family<ChordP> = {
       const v = voice(root, q, p.style, p.inversion === 'root' ? null : prev, p.inversion === 'root' ? { inversion: 0, basic: p.basic } : {});
       prev = v;
       seq.chordLong('L', v.lh, beat, dur, 4);
-      seq.chordLong('R', v.rh, beat, dur, 4);
+      rhChord(seq, v.rh, beat, dur, p.style);
     }
     return {
       title: 'Chord voicings',
@@ -229,6 +233,26 @@ export const chords: Family<ChordP> = {
     };
   },
 };
+
+/**
+ * Standard fingering of a right-hand close triad: root position and second inversion 1-3-5, first
+ * inversion 1-2-5 (other shapes: none, the fingering model decides).
+ */
+function triadFingers(rh: Pitch[]): (number | undefined)[] {
+  if (rh.length !== 3) return rh.map(() => undefined);
+  const [a, b, c] = rh.map(midiOf);
+  const lo = b - a, hi = c - b;
+  if (lo <= 4 && hi >= 5) return [1, 2, 5]; // third + fourth: first inversion
+  if (lo <= 5 && hi <= 5 && c - a <= 9) return [1, 3, 5]; // root position or second inversion
+  return [undefined, undefined, undefined];
+}
+
+/** Add the right hand's chord, with the standard fingers for close triads. */
+export function rhChord(seq: Seq, rh: Pitch[], beat: number, dur: number, style: VoicingStyle) {
+  const fs = style === 'triad' ? triadFingers([...rh].sort((x, y) => midiOf(x) - midiOf(y))) : [];
+  const sorted = [...rh].sort((x, y) => midiOf(x) - midiOf(y));
+  sorted.forEach((pt, i) => seq.chordLong('R', [pt], beat, dur, 4, fs[i] ? { finger: fs[i] } : {}));
+}
 
 /** Reduce a chord to its triad (tier 1: major/minor only; tier 2 keeps diminished). */
 function triadOf(q: Quality, tier: number): Quality {

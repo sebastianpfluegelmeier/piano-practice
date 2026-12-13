@@ -95,6 +95,8 @@ interface Built {
 
 function buildVoice(
   groups: Group[], m0: number, m1: number, clef: 'treble' | 'bass', voice: 0 | 1, hand: Hand, fill: 'rest' | 'ghost', multi: boolean,
+  /** Diatonic step (octave * 7 + letter) the upper voice's rests must sit above (the lower voice's top note). */
+  restAbove?: number,
 ): Built {
   const notes: Tickable[] = [];
   const beamable: StemmableNote[] = [];
@@ -104,7 +106,13 @@ function buildVoice(
   const fingers: Built['fingers'] = [];
   let lastSounding: StaveNote | null = null;
   let lastEnd = -1;
-  const restKey = clef === 'treble' ? (voice === 1 ? 'e/4' : 'b/4') : voice === 1 ? 'f/2' : 'd/3';
+  let restKey = clef === 'treble' ? (voice === 1 ? 'e/4' : 'b/4') : voice === 1 ? 'f/2' : 'd/3';
+  if (voice === 0 && multi && restAbove !== undefined) {
+    // Keep the upper voice's rests clear of a held lower note (a third above it at least).
+    const mid = clef === 'treble' ? 4 * 7 + 6 : 3 * 7 + 1;
+    const at = Math.max(mid, restAbove + 3);
+    restKey = `${'cdefgab'[at % 7]}/${Math.floor(at / 7)}`;
+  }
   const stem = voice === 1 ? -1 : 1;
   const pad = (from: number, to: number) => {
     if (to - from <= EPS) return;
@@ -152,8 +160,12 @@ function buildVoice(
       const { n, span } = e0.tuplet;
       const normal = 2 ** Math.floor(Math.log2(n));
       const disp = split(span / normal)[0];
-      const tn = run.map((rg) => {
-        const sn = mk(rg, disp[0], 0);
+      const tn = run.map((rg, ri) => {
+        // Written value from the real length (a triplet may hold an eighth and a quarter).
+        const next = ri + 1 < run.length ? run[ri + 1].beat : run[0].beat + span;
+        const pieces = split(((next - rg.beat) * n) / normal);
+        const [d, dots] = pieces.length === 1 ? pieces[0] : disp;
+        const sn = mk(rg, d, dots);
         decorate(sn, rg);
         owners.push({ note: sn, idx: rg.idx, beat: rg.beat });
         return sn;
@@ -358,7 +370,8 @@ function plan(full: Exercise, width: number, tight = false) {
     const bottom = hands[hands.length - 1] === 'R' ? rs : ls;
     const topPad = 30 + (top.length ? led(hi(top) - 38) : 0) + labelPad + 12 * stack(top, 0);
     const midGap = 64 + (rs.length ? led(30 - lo(rs)) : 0) + (ls.length ? led(hi(ls) - 38) : 0);
-    const botPad = 30 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad + 12 * Math.max(0, stack(bottom, hands.length === 2 ? 0 : 1) - 1);
+    const fb = stack(bottom, hands.length === 2 ? 0 : 1);
+    const botPad = 30 + (bottom.length ? led(30 - lo(bottom)) : 0) + romanPad + 12 * Math.max(0, fb - 1) + (romanPad && fb ? 14 : 0);
     return { topPad, midGap, height: topPad + staffH + (hands.length === 2 ? midGap + staffH : 0) + botPad };
   };
 
@@ -437,6 +450,8 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   const lastFingers = new Map<string, { sig: string; sys: number }>();
   /** Lines already used by finger numbers at a spot (two voices of one hand stack, not overlap). */
   const fingerSpots = new Map<string, number>();
+  /** Per system: the lowest finger number below the bottom staff (roman numerals go under it). */
+  const lowestFinger = new Map<number, number>();
   const drawFingers = (b: Built, st: Stave, lane: string, sys: number) => {
     for (const { sn, evs, top, art } of b.fingers) {
       const byMidi = new Map<number, NoteEvent>();
@@ -466,6 +481,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
       const free = fingerSpots.get(spot);
       if (free !== undefined) base = top ? Math.min(base, free) : Math.max(base, free);
       fingerSpots.set(spot, top ? base - list.length * 12 : base + list.length * 12);
+      if (!top) lowestFinger.set(sys, Math.max(lowestFinger.get(sys) ?? -Infinity, base + (list.length - 1) * 12));
       list.forEach((e, k) => {
         const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         t.setAttribute('x', String(x));
@@ -478,7 +494,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   };
   const laneEnds = new Map<string, { note: StaveNote; sys: number }>();
   let repeatMark: { x: number; y: number } | null = null;
-  const labelPos: { beat: number; x: number; y: number; text: string; roman?: string; ry: number; idx: number }[] = [];
+  const labelPos: { beat: number; x: number; y: number; text: string; roman?: string; ry: number; idx: number; sys: number }[] = [];
 
   systems.forEach((ms, si) => {
     const { top: sysTop, height: sysH, topPad, midGap } = geo[si];
@@ -533,7 +549,11 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
           if (!groups.length && v === 0) {
             const n = ex.slots ? new GhostNote({ duration: 'w' }) : new StaveNote({ keys: [clef === 'treble' ? 'b/4' : 'd/3'], duration: 'wr', clef, alignCenter: true });
             b = { notes: [n], beamable: [], tuplets: [], ties: [], owners: [], fingers: [] };
-          } else b = buildVoice(groups, m0, m1, clef, v, h, v === 1 ? 'ghost' : 'rest', has1);
+          } else {
+            const low = has1 && v === 0 ? list.filter((x) => x.e.voice === 1 && x.e.beat < m1 - EPS && x.e.beat + x.e.dur > m0 + EPS) : [];
+            const restAbove = low.length ? Math.max(...low.map((x) => diatonic(x.e))) : undefined;
+            b = buildVoice(groups, m0, m1, clef, v, h, v === 1 ? 'ghost' : 'rest', has1, restAbove);
+          }
           const voice = (ex.meter ? new Voice({ numBeats: ex.meter.num, beatValue: 8 }) : new Voice({ numBeats: bpb, beatValue: 4 })).setMode(Voice.Mode.SOFT);
           voice.addTickables(b.notes);
           voices.push(voice);
@@ -614,7 +634,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         const a = anchors.filter((an) => an.sys === si && an.k === 2 && Math.abs(an.beat - l.beat) < EPS);
         const lx = a.length ? Math.min(...a.map((q) => q.x)) : startX + ((l.beat - m0) / bpb) * (x + w - startX - 10);
         if (!a.length) anchors.push({ beat: l.beat, x: lx, sys: si, k: 2 });
-        labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: sysTop + sysH - 10, idx: li });
+        labelPos.push({ beat: l.beat, x: lx, y: y0 - topPad + 18, text: l.text, roman: l.roman, ry: sysTop + sysH - 10, idx: li, sys: si });
       }
       // Bar edges, so the cursor keeps moving through rests and up to the barline.
       anchors.push({ beat: m0, x: startX - 6, sys: si, k: 1 }, { beat: m1, x: x + w - 4, sys: si, k: 0 });
@@ -647,7 +667,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
     if (l.roman) {
       const r = document.createElementNS(NS, 'text');
       r.setAttribute('x', String(l.x));
-      r.setAttribute('y', String(l.ry));
+      r.setAttribute('y', String(Math.max(l.ry, (lowestFinger.get(l.sys) ?? -Infinity) + 15)));
       r.setAttribute('class', 'roman-label');
       r.textContent = l.roman;
       svg.appendChild(r);

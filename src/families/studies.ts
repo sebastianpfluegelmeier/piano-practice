@@ -117,12 +117,39 @@ export const canon: Family<CanonP> = {
     const seq = new Seq();
     const M = p.bars - 1; // bars of melody; the follower finishes in the last bar
     const end = p.bars * 4;
-    const mel = tune(rng, p.tier, M, 0, 4, 0);
+    // In Lydian the fifth below the tonic is the raised fourth (a tritone): imitate at the octave there.
+    const interval = p.mode === 'lydian' ? 'octave' : p.interval;
+    const shift = interval === 'fifth' ? -4 : 0;
+    // Of a few candidate tunes, take the one whose two voices clash least on the strong beats
+    // (seconds, sevenths and tritones against the imitation): still a canon, but one that sounds.
+    const pcAt = (d: number) => midiOf(modal(p.key, p.mode, d, 4)) % 12;
+    const clashes = (m: ReturnType<typeof tune>) => {
+      const at = (notes: { d: number; beat: number; dur: number }[], b: number) => notes.find((n) => n.beat <= b + 1e-6 && b < n.beat + n.dur - 1e-6);
+      const fol = m.map((n) => ({ ...n, d: n.d + shift, beat: n.beat + p.delay }));
+      let bad = 0;
+      for (let b = p.delay; b < M * 4; b += 2) {
+        const x = at(m, b);
+        const y = at(fol, b);
+        if (!x || !y) continue;
+        const iv = (pcAt(x.d) - pcAt(y.d) + 12) % 12;
+        if ([1, 2, 6, 10, 11].includes(iv)) bad += b % 4 === 0 ? 2 : 1;
+      }
+      return bad;
+    };
+    let mel = tune(rng, p.tier, M, 0, 4, 0);
+    let best = clashes(mel);
+    for (let k = 0; k < 7 && best > 0; k++) {
+      const m = tune(rng, p.tier, M, 0, 4, 0);
+      const c = clashes(m);
+      if (c < best) {
+        mel = m;
+        best = c;
+      }
+    }
     const oct = rhOctave(p.key, p.mode);
     // Leader in its five-finger position from the tonic; follower an octave lower/higher or a fifth below.
     const lead = p.leader;
     const follow = lead === 'R' ? 'L' : 'R';
-    const shift = p.interval === 'fifth' ? -4 : 0;
     const leadOct = lead === 'R' ? oct : oct - 1;
     const folOct = lead === 'R' ? oct - 1 : oct;
     const finger = (hand: 'R' | 'L', d: number, base: number) => (hand === 'R' ? d - base + 1 : 5 - (d - base));
@@ -139,7 +166,7 @@ export const canon: Family<CanonP> = {
     const delayName = { 4: 'one bar later', 2: 'half a bar later', 1: 'one beat later' }[p.delay];
     return {
       title: 'Canon',
-      subtitle: `${modalLabel(p.key, p.mode)} · ${lead === 'R' ? 'RH leads' : 'LH leads'}, ${follow === 'R' ? 'RH' : 'LH'} follows ${delayName} · ${p.interval === 'fifth' ? 'at the fifth' : 'at the octave'}`,
+      subtitle: `${modalLabel(p.key, p.mode)} · ${lead === 'R' ? 'RH leads' : 'LH leads'}, ${follow === 'R' ? 'RH' : 'LH'} follows ${delayName} · ${interval === 'fifth' ? 'at the fifth' : 'at the octave'}`,
       instructions:
         'The second hand plays the same tune a little later. Listen to both lines: each phrase should sound the same in both hands. Five-finger position, no position changes.',
       params: { mode: p.mode, leader: p.leader, delay: p.delay, interval: p.interval, tier: p.tier, bars: p.bars, seed: p.seed },

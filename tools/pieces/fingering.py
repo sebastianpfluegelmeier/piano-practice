@@ -38,6 +38,13 @@ CROSS = {2: 1.0, 3: 0.0, 4: 1.5, 5: 6.0}
 
 # Leaps of at least this many semitones (single notes) may be taken by moving the whole hand.
 LEAP = 5
+# Chords: cost per semitone of a fingering narrower or wider than relaxed (1-5 or 2-3 on a third);
+# between chords the hand moves as a whole, priced by how far its position travels (at most a hand
+# span counts), plus a finger change on a key that stays.
+CHORD_SQ = 1.0
+CHORD_DISP = 0.1
+DISP_CAP = 7
+CHORD_SUBST = 1.0
 # Where the thumb sits, relative to each finger, in a five-finger position.
 OFFSET = {1: 0, 2: 2, 3: 4, 4: 5, 5: 7}
 
@@ -93,6 +100,12 @@ def _stretch_cost(fa, pa, fb, pb, relaxed):
         # Squeezing fingers that should be spread (1-5 or 3-5 on a step, skipping a finger).
         if not relaxed and d < min_rel:
             c += 2.0 * (min_rel - d)
+        # In a chord too: 1-5 on a third is a cramped hand (1-3, 2-4 or 3-5 are the shapes).
+        if relaxed and d < min_rel:
+            c += CHORD_SQ * (min_rel - d)
+        # ... and neighbouring fingers stretched wider than relaxed (2-3 on a third: 1-2-3 on a triad).
+        if relaxed and d > max_rel:
+            c += CHORD_SQ * (d - max_rel)
     if d > max_prac:
         c += 10 + 3 * (d - max_prac)
     if d < min_prac:
@@ -112,8 +125,8 @@ def states(pitches, hand):
 def unit_cost(pitches, fingers, mirror):
     c = 0.0
     for p, f in zip(pitches, fingers):
-        if f >= 4:
-            c += 0.5  # weak fingers
+        if f >= 4 and len(pitches) == 1:
+            c += 0.5  # weak fingers (in a melody; in a chord the outer note is the 5th finger's job)
         if f == 1 and black(p):
             c += 3.0  # more when a neighbour is white (move_cost)
         if f == 5 and black(p) and len(pitches) == 1:
@@ -129,13 +142,26 @@ def move_cost(prev_p, prev_f, p, f, mirror, weight):
     c = 0.0
     pairs = [(a, fa, b, fb) for a, fa in zip(prev_p, prev_f) for b, fb in zip(p, f)]
     melodic = len(prev_p) == 1 and len(p) == 1
-    span = sum(span_cost(fa, mirror(a), fb, mirror(b), melodic=melodic) for a, fa, b, fb in pairs if fa != fb) / max(1, sum(1 for x in pairs if x[1] != x[3]))
+    if melodic:
+        span = sum(span_cost(fa, mirror(a), fb, mirror(b), melodic=melodic) for a, fa, b, fb in pairs if fa != fb) / max(1, sum(1 for x in pairs if x[1] != x[3]))
+    else:
+        # From or to a chord: the hand moves as a whole; the cost is how far its position (where the
+        # thumb would be) travels. The chord's own shape is priced in unit_cost.
+        pos = lambda ps, fs: sum(mirror(x) - OFFSET[g] for x, g in zip(ps, fs)) / len(ps)
+        span = CHORD_DISP * min(abs(pos(p, f) - pos(prev_p, prev_f)), DISP_CAP)
+        # A key that stays (a repeated chord, a held note) keeps its finger.
+        span += sum(CHORD_SUBST for a, fa, b, fb in pairs if a == b and fa != fb)
     c += span * weight
     # The same finger on another key straight after: it has to jump (fine for a leap).
     for a, fa in zip(prev_p, prev_f):
         for b, fb in zip(p, f):
             if fa == fb and a != b:
-                c += shift_cost(fa, mirror(a), fb, mirror(b)) * weight if melodic and abs(b - a) >= LEAP else 20 * weight + 1
+                if melodic:
+                    c += shift_cost(fa, mirror(a), fb, mirror(b)) * weight if abs(b - a) >= LEAP else 20 * weight + 1
+                elif abs(b - a) < LEAP and weight >= 1:
+                    # Legato double notes by step: alternate the fingers. (From or to a chord after a
+                    # leap, a rest or a long chord the hand moves as a whole: the same finger is normal.)
+                    c += 20 * weight + 1
     if len(prev_p) == 1 and len(p) == 1:
         # Thumb or finger 5 on a black key next to a white one: the hand has to reach in.
         for fx, px, py in ((f[0], p[0], prev_p[0]), (prev_f[0], prev_p[0], p[0])):
