@@ -6,7 +6,7 @@ export type FamilyId =
   | 'scale' | 'arpeggio' | 'thumbUnder' | 'thirds' | 'ricochet' | 'octaves'
   | 'trill' | 'rotation' | 'independence' | 'slurs'
   | 'chords' | 'progression' | 'rhythm' | 'coordination'
-  | 'reading'
+  | 'reading' | 'flashcards'
   | 'canon' | 'mirror' | 'modal' | 'meter'
   | 'piece';
 
@@ -66,7 +66,7 @@ export interface Exercise {
   beatsPerBar: number;
   /** Eighth-note meters (5/8, 7/8, …): groups of 2 and 3 eighths; beatsPerBar = num / 2. */
   meter?: { num: number; groups: number[] };
-  /** Printed time signature when it differs from the counting (2/2 → counted in quarters). */
+  /** Printed time signature when it differs from the counting (2/2 → counted in quarters); '' = none. */
   timeSig?: string;
   /** Clef per hand when it differs from the usual (right hand treble, left hand bass). */
   clefs?: Partial<Record<Hand, 'treble' | 'bass'>>;

@@ -252,6 +252,18 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
     mistakes: ['Turning 3+2 into 2+2 or 3+3 (rushing or dragging the long group).', 'Counting quarter notes: count eighths.'],
     practise: ['Clap and count the groups out loud before playing.', 'Slow tempos tick every eighth softly inside the groups.'],
   },
+  flashcards: {
+    what: 'Note flashcards: one written note at a time, no metronome. Press its key and the next one appears. The aim is to know every note by heart, not to work it out.',
+    how: [
+      '<b>Exactly that key:</b> the note in its octave, not just the letter name. Middle C is the C in the middle of the keyboard.',
+      '<b>Accuracy first.</b> A wrong key counts as a mistake and the note comes back a few cards later. Speed adds a little to the score (up to 10 points), so do not guess.',
+      '<b>It starts with four notes:</b> middle C in both clefs, the treble G and the bass F. A new note joins only when you answered every note in the set right three times in a row, each within 3 seconds.',
+      '<b>Then outwards:</b> C5 and C3, the rest of both staves, notes on ledger lines, sharps and flats, up to all 88 keys. A new note is shown once with its name and key.',
+      '<b>No hints</b> while a card is up: the keyboard only lights up after you answered.',
+    ],
+    mistakes: ['Counting lines from a landmark every time: fine at first, but the goal is to see the note and know it.', 'Pressing the right letter in the wrong octave.'],
+    practise: ['Say the note name as you press it.', 'Focus on this exercise for a few minutes (Progress → Focus) when you want to learn notes quickly.'],
+  },
   reading: {
     what: 'Sight-reading: a new tune every time, and each bar only appears while you play the one before it. You learn to read ahead and to keep going.',
     how: [

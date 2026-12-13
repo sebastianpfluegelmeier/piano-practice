@@ -19,6 +19,7 @@ import {
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
+import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, type Card, type FlashState, type RoundAnswer } from './flashcards';
 import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
 import { PIECES, sectionsOf } from './pieces';
@@ -54,7 +55,7 @@ interface Current {
 }
 let cur: Current | null = null;
 
-type Mode = 'idle' | 'listen' | 'try' | 'countin' | 'run' | 'result';
+type Mode = 'idle' | 'listen' | 'try' | 'countin' | 'run' | 'result' | 'flash';
 let mode: Mode = 'idle';
 let raf = 0;
 let played: PlayedNote[] = [];
@@ -63,6 +64,10 @@ let notesDuringRun = 0;
 let lastResult: ScoreOutput | null = null;
 let lastStep: Step | null = null;
 let selectedFamily: FamilyId | null = null;
+/** Note flashcards: the player's note set, and the round in progress. */
+let flash: FlashState;
+let fc: { card: Card; shownAt: number; answers: RoundAnswer[]; locked: boolean; intro: boolean; added: string[]; timer: number } | null = null;
+const isFlash = () => cur?.family.id === 'flashcards';
 
 // ---------------------------------------------------------------- views
 
@@ -131,7 +136,7 @@ function practiceSkeleton() {
         </span>
         <span class="block-info"><span class="pips" id="block-dots"></span><span id="block-label"></span></span>
       </div>
-      <div class="st-group st-run"><span id="item-label"></span><span class="pips" id="clean-dots"></span></div>
+      <div class="st-group st-run"><span class="focus-chip" id="focus-chip" hidden>Only <b id="focus-name"></b><button type="button" id="focus-end" title="End focus: back to the mixed rotation">End</button></span><span id="item-label"></span><span class="pips" id="clean-dots"></span></div>
       <div class="st-sub"><span id="diff-label"></span><span id="runs-label"></span></div>
     </section>
     <div class="pv-head">
@@ -163,6 +168,7 @@ function practiceSkeleton() {
       <p class="feedback" id="feedback" aria-live="polite"></p>
       <button class="quiet-button rate-btn" id="btn-easy" type="button" title="Too easy: raise my level for this type and give me a new one">Too easy</button>
       <button class="quiet-button rate-btn" id="btn-hard" type="button" title="Too hard: lower my level for this type and give me a new one">Too hard</button>
+      <button class="quiet-button" id="btn-focus" type="button" title="Practise only this exercise type until you end it">Only this</button>
       <button class="quiet-button" id="btn-next" type="button">Skip</button>
       <button class="primary-button" id="btn-start" type="button">Start</button>
     </div>
@@ -194,6 +200,8 @@ function practiceSkeleton() {
   $('#btn-easy').onclick = () => rate(1);
   $('#btn-hard').onclick = () => rate(-1);
   $('#btn-guide').onclick = () => toggleGuide();
+  $('#btn-focus').onclick = () => cur && setFocus(lib.session.focus ? null : cur.family.id);
+  $('#focus-end').onclick = () => setFocus(null);
   $('#tempo-down').onclick = () => changeTempo(-1);
   $('#tempo-up').onclick = () => changeTempo(1);
 }
@@ -301,6 +309,11 @@ function toggleGuide(open?: boolean) {
 
 /** The one big button: Start → Stop → Continue (straight into the next run). */
 function mainAction() {
+  if (isFlash()) {
+    if (mode === 'flash') return finishFlash(true);
+    if (mode === 'result' && lastStep) return continueFlow();
+    return startFlash();
+  }
   if (mode === 'run' || mode === 'countin') return stopChain() ? undefined : stopAll('Run stopped, nothing recorded.');
   if (mode === 'result' && lastStep) return continueFlow();
   void startRun();
@@ -308,10 +321,12 @@ function mainAction() {
 
 function continueFlow() {
   const step = lastStep;
+  const wasFlash = isFlash();
   lastStep = null;
   if (step?.done) advance(lib, skill, fams(), rng);
   const before = guideSeen();
   loadCurrent();
+  if (step?.done && isFlash() && wasFlash) return startFlash();
   if (step?.done || !step) {
     // New exercise: show it first; Start begins the run.
     if (cur && !before.has(cur.family.id)) feedback(`New exercise type: ${cur.family.name}. Read “How to play”, then press Start.`);
@@ -329,7 +344,26 @@ function feedback(text: string, kind: '' | 'success' | 'error' = '') {
   f.className = `feedback ${kind}`;
 }
 
-const fams = () => available(lib, settings.enabled, settings.unlockAll);
+const fams = () => (lib.session.focus ? [lib.session.focus] : available(lib, settings.enabled, settings.unlockAll));
+
+/** "Only this": every next exercise from one family until ended (null ends it). */
+function setFocus(f: FamilyId | null) {
+  const was = lib.session.focus;
+  lib.session.focus = f ?? undefined;
+  void saveLib();
+  if (f && (!cur || cur.family.id !== f)) practiseFamily(f);
+  else syncFocus();
+  feedback(f ? `Only ${familyById(f).name} from now on, until you press End.` : was ? `Focus on ${familyById(was).name} ended: back to the mixed rotation after this one.` : '');
+}
+
+function syncFocus() {
+  const f = lib.session.focus;
+  $('#focus-chip').hidden = !f;
+  if (f) $('#focus-name').textContent = familyById(f).name;
+  const b = $('#btn-focus');
+  b.textContent = f ? 'End focus' : 'Only this';
+  b.classList.toggle('is-on', !!f);
+}
 
 async function saveLib() {
   await store.saveLibrary(lib, uid());
@@ -350,6 +384,7 @@ function loadCurrent(msg?: string) {
 /** Start a fresh block in one family (from Progress, or the test hook). */
 function practiseFamily(f: FamilyId) {
   stopAll();
+  if (lib.session.focus && lib.session.focus !== f) lib.session.focus = undefined;
   if (item && item.status === 'learning' && item.attempts > 0) skipItem(item);
   lib.session.block = planBlock(lib, skill, [f], rng);
   loadCurrent();
@@ -406,6 +441,16 @@ function updateLevelPanel() {
   const d = (item?.difficulty ?? cur.ex.difficulty) - r;
   $('#diff-label').textContent = `This exercise ${fmtLevel(item?.difficulty ?? cur.ex.difficulty)} at full tempo · ${d > 0.6 ? 'a stretch' : d > 0.1 ? 'slightly above you' : d > -0.4 ? 'at your level' : 'comfortable'}`;
   $('#runs-label').textContent = `${masteredCount(lib, cur.family.id)} mastered · ${skill.runs[cur.family.id] ?? 0} runs`;
+  syncFocus();
+  if (isFlash()) {
+    const act = activeCards(flash);
+    const k = act.filter((c) => known(flash.stats[c.id])).length;
+    $('#lvl-label').textContent = `${act.length} of ${CARDS.length} notes`;
+    $('#lvl-bar').style.width = `${(100 * act.length) / CARDS.length}%`;
+    $('#diff-mark').style.left = `${Math.min(99, (100 * act.length) / CARDS.length)}%`;
+    $('#diff-label').textContent = `${k} of ${act.length} known (${KNOWN_TEXT})`;
+    $('#runs-label').textContent = ` · ${skill.runs.flashcards ?? 0} rounds`;
+  }
   const b = lib.session.block;
   if (b && item) {
     $('#block-dots').innerHTML = b.slots.map((_, i) => `<i class="${i < b.index ? 'done' : i === b.index ? 'cur' : ''}"></i>`).join('');
@@ -422,12 +467,18 @@ function updateLevelPanel() {
     const need = item.reviewing ? 1 : CLEAN_NEEDED;
     const have = item.reviewing ? 0 : item.streak;
     $('#clean-dots').innerHTML = Array.from({ length: need }, (_, i) => `<i class="${i < have ? 'done' : ''}"></i>`).join('');
+    if (isFlash()) {
+      const n = fc ? fc.answers.length : 0;
+      $('#item-label').innerHTML = `Round of ${ROUND} · <b class="run-no">${mode === 'flash' ? `Card ${Math.min(ROUND, n + 1)}/${ROUND}` : 'no metronome'}</b>`;
+      $('#clean-dots').innerHTML = '';
+    }
   }
 }
 
 function showExercise() {
   if (!cur) return;
   const { ex, family } = cur;
+  $('#view-practice').classList.toggle('is-flash', family.id === 'flashcards');
   $('#ex-kicker').textContent = family.category === family.name ? family.name : `${family.category} · ${family.name}`;
   $('#ex-title').textContent = ex.title;
   $('#ex-sub').textContent = ex.subtitle;
@@ -460,6 +511,10 @@ function showExercise() {
         ? 'Free voicing: you choose the notes.'
         : 'Listen or try it at your own pace first, then start with the metronome.',
   );
+  if (isFlash()) {
+    feedback(flash.fresh ? 'A new note joins the set this round.' : 'Press Start: a note appears, press its key. No metronome.');
+    kb.setRange(Math.min(48, ...activeCards(flash).map((c) => c.midi)), Math.max(84, ...activeCards(flash).map((c) => c.midi)));
+  }
   revealBar = isReading() ? -1 : null;
   if (isReading()) feedback('The tune appears bar by bar once you press Start: the first bar during the count-in, each next bar while you play the one before.');
   drawScore();
@@ -550,6 +605,7 @@ function shownExercise(ex: Exercise): Exercise {
 
 function drawScore() {
   if (!cur) return;
+  if (isFlash()) return drawFlash();
   const el = $('#score');
   const wrap = $('#score-wrap');
   const bw = Math.max(320, Math.round((wrap.clientWidth || 900) - 8));
@@ -587,8 +643,8 @@ function syncButtons() {
   tryB.textContent = mode === 'try' ? 'Stop trying' : 'Try it';
   tryB.classList.toggle('is-on', mode === 'try');
   start.textContent =
-    mode === 'run' || mode === 'countin' ? 'Stop' : mode === 'result' ? (lastStep?.done ? 'Next exercise' : 'Continue') : 'Start';
-  const busy = mode === 'run' || mode === 'countin';
+    mode === 'run' || mode === 'countin' || mode === 'flash' ? 'Stop' : mode === 'result' ? (lastStep?.done ? (isFlash() && lib.session.focus === 'flashcards' ? 'Next round' : 'Next exercise') : 'Continue') : 'Start';
+  const busy = mode === 'run' || mode === 'countin' || mode === 'flash';
   (listen as HTMLButtonElement).disabled = busy;
   (tryB as HTMLButtonElement).disabled = busy;
   ($('#btn-next') as HTMLButtonElement).disabled = busy;
@@ -629,6 +685,7 @@ function pct(xs: number[], p: number): number | null {
 }
 
 function stopAll(msg?: string) {
+  if (mode === 'flash') endFlashRound();
   if (revealBar !== null && revealBar >= 0) setReveal(null);
   stopLagMonitor();
   cancelAnimationFrame(raf);
@@ -1450,11 +1507,183 @@ function drawChart(svg: SVGSVGElement, out: ScoreOutput, W: number, H: number) {
   svg.innerHTML = parts.join('');
 }
 
+// ---------------------------------------------------------------- note flashcards
+
+const KNOWN_TEXT = '3 right in a row, each within 3 s';
+
+function drawFlash() {
+  if (!cur) return;
+  const el = $('#score');
+  const wrap = $('#score-wrap');
+  if (!fc) {
+    const act = activeCards(flash);
+    const k = act.filter((c) => known(flash.stats[c.id])).length;
+    const fresh = flash.fresh ? cardById(flash.fresh) : null;
+    const weak = act
+      .filter((c) => flash.stats[c.id]?.history.length && !known(flash.stats[c.id]))
+      .map((c) => `${cardName(c)} (${c.clef})`);
+    el.innerHTML = `<div class="flash-intro">
+      <p class="fi-big">${act.length} notes in your set · ${k} known</p>
+      <p>${fresh ? `New this round: <b>${esc(cardName(fresh))}</b> in the ${fresh.clef} clef.` : k === act.length ? 'All known: the next round adds a new note as soon as you answer one.' : `A new note joins when all of them are known (${KNOWN_TEXT}).`}</p>
+      ${weak.length ? `<p class="fi-weak">Still to learn: ${esc(weak.slice(0, 12).join(', '))}${weak.length > 12 ? ' …' : ''}</p>` : ''}
+    </div>`;
+    cur.rendered = null;
+    return;
+  }
+  try {
+    cur.rendered = renderScore(el, cardExercise(fc.card), 170, { fingers: false });
+    const h = Math.max(140, Math.min(wrap.clientHeight - 16, 380));
+    cur.rendered.svg.style.height = `${h}px`;
+    cur.rendered.svg.style.width = 'auto';
+  } catch (err) {
+    console.error(err);
+    el.textContent = cardName(fc.card);
+    cur.rendered = null;
+  }
+}
+
+function startFlash() {
+  if (!cur || !isFlash()) return;
+  stopAll();
+  lastResult = null;
+  lastStep = null;
+  $('#results').hidden = true;
+  fc = { card: CARDS[0], shownAt: 0, answers: [], locked: true, intro: false, added: [], timer: 0 };
+  mode = 'flash';
+  syncButtons();
+  showCard(nextCard(flash, rng));
+}
+
+function showCard(card: Card) {
+  if (!fc) return;
+  fc.card = card;
+  fc.intro = flash.fresh === card.id;
+  drawFlash();
+  kb.setHints(fc.intro ? [card.midi] : []);
+  feedback(fc.intro ? `New note: ${cardName(card)}. This is its key: press it.` : '');
+  updateLevelPanel();
+  fc.shownAt = now();
+  fc.locked = false;
+}
+
+function flashNote(m: number) {
+  if (!fc || fc.locked) return;
+  const card = fc.card;
+  const ok = m === card.midi;
+  if (fc.intro) {
+    // A new note is shown with its key once; it counts from its next appearance.
+    if (!ok) return feedback(`That is ${midiName(m)}. ${cardName(card)} is the marked key.`, 'error');
+    flash.fresh = undefined;
+    kb.setHints([]);
+    kb.flash(m, 'good');
+    fc.locked = true;
+    void store.saveFlash(flash, uid());
+    fc.timer = window.setTimeout(() => fc && showCard(nextCard(flash, rng, card.id)), 450);
+    return;
+  }
+  fc.locked = true;
+  const ms = now() - fc.shownAt;
+  const added = flashAnswer(flash, card, ok, ms, rng);
+  fc.answers.push({ card: card.id, ok, ms });
+  if (added) fc.added.push(added.id);
+  void store.saveFlash(flash, uid());
+  cur?.rendered?.els.get(0)?.classList.add(ok ? 'r-ok' : 'r-missed');
+  kb.flash(m, ok ? 'good' : 'bad');
+  if (!ok) kb.flash(card.midi, 'good');
+  feedback(ok ? `✓ ${(ms / 1000).toFixed(1)} s` : `✗ You pressed ${midiName(m)}; this is ${cardName(card)}. It comes back soon.`, ok ? 'success' : 'error');
+  const done = fc.answers.length >= ROUND;
+  fc.timer = window.setTimeout(() => {
+    if (!fc) return;
+    if (done) finishFlash(false);
+    else showCard(nextCard(flash, rng, card.id));
+  }, ok ? 380 : 1800);
+}
+
+function endFlashRound() {
+  if (fc) clearTimeout(fc.timer);
+  fc = null;
+  kb.setHints([]);
+}
+
+function finishFlash(early: boolean) {
+  if (!fc || !cur || !item) return;
+  const answers = fc.answers;
+  const added = fc.added;
+  endFlashRound();
+  if (!answers.length) {
+    mode = 'idle';
+    syncButtons();
+    drawFlash();
+    feedback('Stopped, nothing recorded.');
+    return;
+  }
+  const sc = roundScore(answers);
+  const wrong = answers.filter((a) => !a.ok).length;
+  const scores = {
+    overall: sc.overall, notes: sc.accuracy, timing: null, dynamics: null, articulation: null, meanAbsMs: null, tendencyMs: null, syncMs: null,
+    velocityCv: null, matched: answers.length - wrong, missed: 0, extra: wrong, passed: sc.overall >= settings.passThreshold,
+  };
+  noteRun(skill, 'flashcards', 'C', scores);
+  const it = item;
+  it.attempts++;
+  it.bestScore = Math.max(it.bestScore, sc.overall);
+  // A round is one visit; the note set itself carries the progress.
+  it.parked = true;
+  it.dueAt = Date.now() + 864e5;
+  const act = activeCards(flash);
+  const step: Step = {
+    outcome: sc.accuracy >= 90 ? 'clean' : 'stay',
+    done: true,
+    ratingOutcome: null,
+    message: added.length
+      ? `New note${added.length > 1 ? 's' : ''} in your set: ${added.map((id) => cardName(cardById(id)!)).join(', ')}.`
+      : `${act.filter((c) => known(flash.stats[c.id])).length} of ${act.length} notes known.`,
+  };
+  const rec: RunRecord = {
+    id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+    ts: Date.now(),
+    family: 'flashcards',
+    title: 'Note flashcards',
+    subtitle: `${answers.length} cards · ${act.length} notes in the set${early ? ' · stopped early' : ''}`,
+    keyId: 'C',
+    bpm: 0,
+    seed: 0,
+    params: { notes: act.length },
+    difficulty: 0,
+    ratingBefore: ratingOf(skill, 'flashcards'),
+    ratingAfter: ratingOf(skill, 'flashcards'),
+    scores,
+    itemId: it.id,
+    outcome: step.outcome,
+    user: uid(),
+  };
+  runs.push(rec);
+  void store.addRun(rec).then(() => store.saveSkill(skill, uid())).then(saveLib);
+  lastStep = step;
+  mode = 'result';
+  syncButtons();
+  drawFlash();
+  updateLevelPanel();
+  // The notes missed most this round.
+  const missed = new Map<string, number>();
+  for (const a of answers) if (!a.ok) missed.set(a.card, (missed.get(a.card) ?? 0) + 1);
+  const worst = [...missed.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => `${cardName(cardById(id)!)}${n > 1 ? ` ×${n}` : ''}`);
+  const el = $('#results');
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="rs-num">${sc.overall}</div>
+    <div class="rs-verdict"><span class="verdict ${sc.accuracy >= 90 ? 'pass' : 'fail'}">${answers.length - wrong} of ${answers.length} right</span><span class="rs-level">${sc.meanMs !== null ? `${(sc.meanMs / 1000).toFixed(1)} s per note` : ''}</span></div>
+    <div class="rs-subs"><div class="rs-sub"><span class="lbl">Accuracy</span><span class="val">${sc.accuracy}</span><span class="bar"><i style="width:${sc.accuracy}%"></i></span></div><div class="rs-sub"><span class="lbl">Speed</span><span class="val">${sc.speed}</span><span class="bar"><i style="width:${sc.speed}%"></i></span></div></div>
+    <div class="rs-mistakes"><b>${wrong ? `${wrong} wrong` : 'No mistakes'}</b><span>${worst.length ? esc(worst.join(', ')) : `${act.length} notes in the set`}</span></div>`;
+  feedback(`${step.message}`, sc.accuracy >= 90 ? 'success' : '');
+}
+
 // ---------------------------------------------------------------- MIDI input
 
 function onNote(m: NoteMsg) {
   kb.press(m.midi, m.type === 'on');
   if (mode === 'try' && m.type === 'on') waitNote(m.midi);
+  if (mode === 'flash' && m.type === 'on') flashNote(m.midi);
   if (mode === 'run' || mode === 'countin') {
     if (m.type === 'on') notesDuringRun++;
     const t = m.t - t0Perf - settings.latencyMs;
@@ -1537,7 +1766,7 @@ function renderProgress() {
       </div>
       <div class="row" style="margin-top:0.9rem;justify-content:space-between">
         <strong>${esc(familyById(selectedFamily).name)}: scores by key</strong>
-        <button class="quiet-button" id="practice-fam" type="button">Practise this now</button>
+        <span class="row" style="gap:0.5rem"><button class="quiet-button" id="practice-fam" type="button">Practise this now</button><button class="quiet-button${lib.session.focus === selectedFamily ? ' is-on' : ''}" id="focus-fam" type="button" title="Every exercise from this type until you end it">${lib.session.focus === selectedFamily ? 'End focus' : 'Only this'}</button></span>
       </div>
       ${keyCells ? `<div class="keys-row">${keyCells}</div>` : '<p class="empty">No runs in this family yet.</p>'}
     </section>
@@ -1592,6 +1821,14 @@ function renderProgress() {
   $('#practice-fam').onclick = () => {
     showView('practice');
     practiseFamily(selectedFamily!);
+  };
+  $('#focus-fam').onclick = () => {
+    if (lib.session.focus === selectedFamily) {
+      setFocus(null);
+      return renderProgress();
+    }
+    showView('practice');
+    setFocus(selectedFamily!);
   };
   $('#export-btn').onclick = async () => {
     const data = await store.exportAll(settings, users);
@@ -2333,6 +2570,7 @@ async function loadState() {
   applyKeyboardSetting();
   skill = await store.loadSkill(uid());
   lib = await store.loadLibrary(uid());
+  flash = await store.loadFlash(uid());
   // Replace unfinished exercises made by older generators (random-root chord drills, one-key rhythms).
   const stale = new Set(
     lib.items
@@ -2418,4 +2656,6 @@ void boot();
   audio,
   t0: () => t0Perf,
   mode: () => mode,
+  /** Test hook: the key of the flashcard on screen. */
+  flashCard: () => fc?.card.midi ?? null,
 };

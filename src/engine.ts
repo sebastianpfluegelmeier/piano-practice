@@ -1,6 +1,7 @@
 import { reading } from './families/reading';
 import { STUDIES } from './families/studies';
 import { piece } from './families/piece';
+import { flashcards } from './families/flashcards';
 import type { NoteEvent, Exercise, FamilyId } from './types';
 import type { Ctx, Family } from './families/common';
 import { TECHNIQUE } from './families/technique';
@@ -9,7 +10,7 @@ import { RHYTHM_FAMILIES } from './families/rhythm';
 import { makeRng } from './rng';
 import { addFingering, sparseFingering } from './fingermodel';
 
-export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES, reading, ...STUDIES, piece];
+export const FAMILIES: Family[] = [...TECHNIQUE, ...HARMONY, ...RHYTHM_FAMILIES, reading, flashcards, ...STUDIES, piece];
 
 export function familyById(id: FamilyId): Family {
   const f = FAMILIES.find((x) => x.id === id);

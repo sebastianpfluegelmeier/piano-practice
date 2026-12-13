@@ -1,3 +1,4 @@
+import { emptyFlash, type FlashState } from './flashcards';
 // IndexedDB persistence (runs + key/value state) with an in-memory fallback.
 import type { FamilyId, RunRecord } from './types';
 import { emptySkill, type SkillState } from './skill';
@@ -107,7 +108,7 @@ export async function createUser(users: Users, name: string, entry: Entry, initi
 
 /** Delete a player's runs, levels and exercises (the profile entry stays). */
 export async function clearUserData(uid: string) {
-  for (const name of ['library', 'skill']) await delKV(keyFor(name, uid));
+  for (const name of ['library', 'skill', 'flash']) await delKV(keyFor(name, uid));
   mem.runs = mem.runs.filter((r) => (r.user ?? DEFAULT_USER) !== uid);
   const all = await tx<RunRecord[]>('runs', 'readonly', (s) => s.getAll());
   for (const r of all ?? []) if ((r.user ?? DEFAULT_USER) === uid) await tx('runs', 'readwrite', (s) => s.delete(r.id));
@@ -211,6 +212,14 @@ export async function loadSkill(uid: string): Promise<SkillState> {
 
 export async function saveSkill(s: SkillState, uid: string) {
   await setKV(keyFor('skill', uid), s);
+}
+
+export async function loadFlash(uid: string): Promise<FlashState> {
+  return { ...emptyFlash(), ...(await getKV<Partial<FlashState>>(keyFor('flash', uid), {})) };
+}
+
+export async function saveFlash(f: FlashState, uid: string) {
+  await setKV(keyFor('flash', uid), f);
 }
 
 export async function loadLibrary(uid: string): Promise<Library> {

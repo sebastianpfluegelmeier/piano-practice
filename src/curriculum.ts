@@ -8,7 +8,7 @@ import { MODE_STAGE, METER_STAGE, type ModeName, type MeterId } from './families
 import { keyWeightFn, ratingOf, targetDifficulty, INITIAL_RATING, type SkillState } from './skill';
 import type { Rng } from './rng';
 
-export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm', 'reading', 'piece'];
+export const START_FAMILIES: FamilyId[] = ['scale', 'thumbUnder', 'chords', 'rhythm', 'reading', 'flashcards', 'piece'];
 export const UNLOCK_ORDER: FamilyId[] = [
   'arpeggio', 'progression', 'coordination', 'mirror', 'modal', 'trill', 'canon', 'meter', 'thirds', 'slurs', 'independence', 'octaves', 'rotation', 'ricochet',
 ];
@@ -69,7 +69,7 @@ export const DEFAULT_CHALLENGE: Challenge = 'challenging';
 export const challengeOf = (lib: Library): Challenge => lib.profile?.challenge ?? DEFAULT_CHALLENGE;
 const pace = (lib: Library) => CHALLENGES[challengeOf(lib)];
 export const ENTRY_NAMES: Record<Entry, string> = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' };
-export const BEGINNER_START: FamilyId[] = ['rhythm', 'scale', 'chords', 'reading'];
+export const BEGINNER_START: FamilyId[] = ['rhythm', 'scale', 'chords', 'reading', 'flashcards'];
 export const BEGINNER_UNLOCK: FamilyId[] = ['coordination', 'arpeggio', 'progression'];
 /** Mastered beginner exercises before moving on to the normal (intermediate) track. */
 export const GRADUATE_AFTER = 15;
@@ -127,6 +127,8 @@ export interface Session {
   lastCategory?: string;
   lastFamily?: FamilyId;
   blocksDone: number;
+  /** "Practise only this": every block comes from this family until focus ends. */
+  focus?: FamilyId;
 }
 
 export interface Library {

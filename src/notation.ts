@@ -565,7 +565,7 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
         if (mi > 0 && m > 0 && clefAt(h, m - 1) !== clef) st.addClef(clef, 'small');
         if (mi === 0) {
           st.addClef(clef).addKeySignature(keySpec);
-          if (si === 0) st.addTimeSignature(ex.timeSig ?? (ex.meter ? `${ex.meter.num}/8` : `${bpb}/4`));
+          if (si === 0 && ex.timeSig !== '') st.addTimeSignature(ex.timeSig ?? (ex.meter ? `${ex.meter.num}/8` : `${bpb}/4`));
         }
         if (m === bars - 1) st.setEndBarType(reps > 1 ? BarlineType.REPEAT_END : BarlineType.END);
         if (m === 0 && reps > 1) st.setBegBarType(BarlineType.REPEAT_BEGIN);

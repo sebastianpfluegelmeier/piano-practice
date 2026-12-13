@@ -568,3 +568,15 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .count-in.ci-corner span { width: 3.2rem; height: 3.2rem; font-size: 1.6rem; }
 
 .g-credit { color: var(--muted); font-size: 0.82rem; margin: -0.2rem 0 0.8rem; }
+
+/* ---------------------------------------------------------------- note flashcards, focus */
+.is-flash .ex-tempo, .is-flash .ex-meta, .is-flash #btn-listen, .is-flash #btn-try, .is-flash #btn-easy, .is-flash #btn-hard { display: none; }
+.is-flash .score { display: flex; justify-content: center; align-items: center; min-height: 100%; }
+.is-flash .score .r-ok, .is-flash .score .r-ok * { fill: var(--success); stroke: var(--success); }
+.is-flash .score .r-missed, .is-flash .score .r-missed * { fill: var(--danger); stroke: var(--danger); }
+.flash-intro { text-align: center; padding: 1.5rem 1rem; color: var(--muted); max-width: 36rem; }
+.flash-intro .fi-big { font-size: 1.35rem; font-weight: 750; color: var(--text, inherit); margin: 0 0 0.6rem; }
+.flash-intro p { margin: 0.35rem 0; }
+.flash-intro .fi-weak { font-size: 0.9rem; }
+.focus-chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.1rem 0.25rem 0.1rem 0.6rem; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 700; }
+.focus-chip button { border: 0; border-radius: 999px; padding: 0.1rem 0.55rem; background: rgba(255,255,255,0.25); color: inherit; font: inherit; cursor: pointer; }
