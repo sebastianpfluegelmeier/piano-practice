@@ -66,7 +66,7 @@ let lastStep: Step | null = null;
 let selectedFamily: FamilyId | null = null;
 /** Note flashcards: the player's note set, and the round in progress. */
 let flash: FlashState;
-let fc: { card: Card; shownAt: number; answers: RoundAnswer[]; locked: boolean; intro: boolean; correcting: boolean; added: string[]; timer: number } | null = null;
+let fc: { card: Card; shownAt: number; answers: RoundAnswer[]; locked: boolean; intro: boolean; correcting: boolean; added: string[]; timer: number; all: RoundAnswer[] } | null = null;
 const isFlash = () => cur?.family.id === 'flashcards';
 
 // ---------------------------------------------------------------- views
@@ -468,8 +468,8 @@ function updateLevelPanel() {
     const have = item.reviewing ? 0 : item.streak;
     $('#clean-dots').innerHTML = Array.from({ length: need }, (_, i) => `<i class="${i < have ? 'done' : ''}"></i>`).join('');
     if (isFlash()) {
-      const n = fc ? fc.answers.length : 0;
-      $('#item-label').innerHTML = `Round of ${ROUND} · <b class="run-no">${mode === 'flash' ? `Card ${Math.min(ROUND, n + 1)}/${ROUND}` : 'no metronome'}</b>`;
+      const n = fc ? fc.all.length : 0;
+      $('#item-label').innerHTML = `No metronome · <b class="run-no">${mode === 'flash' ? `Card ${n + 1}` : 'until you stop'}</b>`;
       $('#clean-dots').innerHTML = '';
     }
   }
@@ -1548,7 +1548,7 @@ function startFlash() {
   lastResult = null;
   lastStep = null;
   $('#results').hidden = true;
-  fc = { card: CARDS[0], shownAt: 0, answers: [], locked: true, intro: false, correcting: false, added: [], timer: 0 };
+  fc = { card: CARDS[0], shownAt: 0, answers: [], locked: true, intro: false, correcting: false, added: [], timer: 0, all: [] };
   mode = 'flash';
   syncButtons();
   showCard(nextCard(flash, rng));
@@ -1575,7 +1575,7 @@ function flashNote(m: number) {
     if (!ok) return kb.flash(m, 'bad');
     fc.correcting = false;
     kb.setHints([]);
-    if (fc.answers.length >= ROUND) return finishFlash(false);
+    if (fc.answers.length >= ROUND) recordRound();
     return showCard(nextCard(flash, rng, card.id));
   }
   if (fc.intro) {
@@ -1593,6 +1593,7 @@ function flashNote(m: number) {
   const ms = now() - fc.shownAt;
   const added = flashAnswer(flash, card, ok, ms, rng);
   fc.answers.push({ card: card.id, ok, ms });
+  fc.all.push({ card: card.id, ok, ms });
   if (added) fc.added.push(added.id);
   void store.saveFlash(flash, uid());
   cur?.rendered?.els.get(0)?.classList.add(ok ? 'r-ok' : 'r-missed');
@@ -1608,7 +1609,7 @@ function flashNote(m: number) {
   }
   // Right: straight on to the next card, no waiting.
   feedback(`✓ ${(ms / 1000).toFixed(1)} s`, 'success');
-  if (fc.answers.length >= ROUND) return finishFlash(false);
+  if (fc.answers.length >= ROUND) recordRound();
   showCard(nextCard(flash, rng, card.id));
 }
 
@@ -1618,9 +1619,49 @@ function endFlashRound() {
   kb.setHints([]);
 }
 
+/** Every 20 cards are saved as one run, in the background: the cards keep coming. */
+function recordRound(early = false) {
+  if (!fc || !item || !fc.answers.length) return;
+  const answers = fc.answers;
+  fc.answers = [];
+  const sc = roundScore(answers);
+  const wrong = answers.filter((a) => !a.ok).length;
+  const scores = {
+    overall: sc.overall, notes: sc.accuracy, timing: null, dynamics: null, articulation: null, meanAbsMs: null, tendencyMs: null, syncMs: null,
+    velocityCv: null, matched: answers.length - wrong, missed: 0, extra: wrong, passed: sc.overall >= settings.passThreshold,
+  };
+  noteRun(skill, 'flashcards', 'C', scores);
+  const it = item;
+  it.attempts++;
+  it.bestScore = Math.max(it.bestScore, sc.overall);
+  const act = activeCards(flash);
+  const rec: RunRecord = {
+    id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+    ts: Date.now(),
+    family: 'flashcards',
+    title: 'Note flashcards',
+    subtitle: `${answers.length} cards · ${act.length} notes in the set${early ? ' · stopped' : ''}`,
+    keyId: 'C',
+    bpm: 0,
+    seed: 0,
+    params: { notes: act.length },
+    difficulty: 0,
+    ratingBefore: ratingOf(skill, 'flashcards'),
+    ratingAfter: ratingOf(skill, 'flashcards'),
+    scores,
+    itemId: it.id,
+    outcome: sc.accuracy >= 90 ? 'clean' : 'stay',
+    user: uid(),
+  };
+  runs.push(rec);
+  void store.addRun(rec).then(() => store.saveSkill(skill, uid())).then(saveLib);
+}
+
+/** Stop pressed: save the cards since the last 20, then a summary of the whole sitting. */
 function finishFlash(early: boolean) {
   if (!fc || !cur || !item) return;
-  const answers = fc.answers;
+  recordRound(early);
+  const answers = fc.all;
   const added = fc.added;
   endFlashRound();
   if (!answers.length) {
@@ -1632,15 +1673,8 @@ function finishFlash(early: boolean) {
   }
   const sc = roundScore(answers);
   const wrong = answers.filter((a) => !a.ok).length;
-  const scores = {
-    overall: sc.overall, notes: sc.accuracy, timing: null, dynamics: null, articulation: null, meanAbsMs: null, tendencyMs: null, syncMs: null,
-    velocityCv: null, matched: answers.length - wrong, missed: 0, extra: wrong, passed: sc.overall >= settings.passThreshold,
-  };
-  noteRun(skill, 'flashcards', 'C', scores);
   const it = item;
-  it.attempts++;
-  it.bestScore = Math.max(it.bestScore, sc.overall);
-  // A round is one visit; the note set itself carries the progress.
+  // A sitting is one visit; the note set itself carries the progress.
   it.parked = true;
   it.dueAt = Date.now() + 864e5;
   const act = activeCards(flash);
@@ -1652,26 +1686,6 @@ function finishFlash(early: boolean) {
       ? `New note${added.length > 1 ? 's' : ''} in your set: ${added.map((id) => cardName(cardById(id)!)).join(', ')}.`
       : `${act.filter((c) => known(flash.stats[c.id])).length} of ${act.length} notes known.`,
   };
-  const rec: RunRecord = {
-    id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
-    ts: Date.now(),
-    family: 'flashcards',
-    title: 'Note flashcards',
-    subtitle: `${answers.length} cards · ${act.length} notes in the set${early ? ' · stopped early' : ''}`,
-    keyId: 'C',
-    bpm: 0,
-    seed: 0,
-    params: { notes: act.length },
-    difficulty: 0,
-    ratingBefore: ratingOf(skill, 'flashcards'),
-    ratingAfter: ratingOf(skill, 'flashcards'),
-    scores,
-    itemId: it.id,
-    outcome: step.outcome,
-    user: uid(),
-  };
-  runs.push(rec);
-  void store.addRun(rec).then(() => store.saveSkill(skill, uid())).then(saveLib);
   lastStep = step;
   mode = 'result';
   syncButtons();

@@ -20,7 +20,7 @@ export const flashcards: Family<Record<string, never>> = {
     return {
       title: 'Note flashcards',
       subtitle: 'One note at a time',
-      instructions: 'A note appears: press its key. Accuracy counts most; speed adds a little. New notes join once you know all the current ones.',
+      instructions: 'A note appears: press its key and the next one comes at once. A wrong key stops you until you press the right one. Runs until you press Stop.',
       params: {},
       key: ex.key,
       beatsPerBar: 4,

@@ -253,7 +253,7 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
     practise: ['Clap and count the groups out loud before playing.', 'Slow tempos tick every eighth softly inside the groups.'],
   },
   flashcards: {
-    what: 'Note flashcards: one written note at a time, no metronome. Press its key and the next one appears. The aim is to know every note by heart, not to work it out.',
+    what: 'Note flashcards: one written note at a time, no metronome. Press its key and the next one appears at once; it keeps going until you press Stop (every 20 cards are saved as one run). The aim is to know every note by heart, not to work it out.',
     how: [
       '<b>Exactly that key:</b> the note in its octave, not just the letter name. Middle C is the C in the middle of the keyboard.',
       '<b>Accuracy first.</b> A right key goes straight to the next card; a wrong key stops you: the right key is marked and you press it to go on. The note comes back a few cards later. Speed adds a little to the score (up to 10 points), so do not guess.',
