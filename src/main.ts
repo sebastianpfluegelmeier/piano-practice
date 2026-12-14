@@ -71,12 +71,28 @@ const isFlash = () => cur?.family.id === 'flashcards';
 
 // ---------------------------------------------------------------- views
 
+let currentTab = 'practice';
+
+/** Tab buttons: Training (mixed) and Exercises (one type) share the practice screen. */
+function goTab(v: string) {
+  if (v === 'practice' && lib.session.focus) toTraining();
+  else if (v === 'exercises' && !lib.session.focus && lib.session.lastFocus && currentTab !== 'exercises') toExercise(lib.session.lastFocus);
+  else if (v === 'exercises' && currentTab === 'exercises' && lib.session.focus) return showPicker();
+  showView(v);
+}
+
 function showView(v: string) {
+  if (v === 'practice' && lib.session.focus) v = 'exercises';
+  currentTab = v;
+  // The Exercises tab shows the practice screen once a type is chosen, else the list of types.
+  const section = v === 'exercises' && lib.session.focus ? 'practice' : v;
   for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.classList.toggle('active', b.dataset.view === v);
-  for (const s of document.querySelectorAll<HTMLElement>('.view')) s.hidden = s.id !== `view-${v}`;
+  for (const s of document.querySelectorAll<HTMLElement>('.view')) s.hidden = s.id !== `view-${section}`;
+  if (section === 'exercises') renderExercises();
   if (v === 'progress') renderProgress();
   if (v === 'settings') renderSettings();
   if (v === 'guide') renderGuide();
+  if (section === 'practice') syncFocus();
   if (v === 'practice' && mode !== 'run' && mode !== 'countin') {
     // Settings may have changed which families are available.
     const b = lib.session.block;
@@ -129,6 +145,7 @@ function practiceSkeleton() {
   $('#view-practice').innerHTML = `
     <section class="pv-status" aria-label="Progress">
       <div class="st-group">
+        <button type="button" class="focus-back" id="focus-end" title="Back to the list of exercises" hidden>‹ All</button>
         <span class="st-fam"><strong id="fam-name"></strong><span id="fam-sep"> · </span><span id="fam-cat"></span></span>
         <span class="st-level" id="st-level">
           <span id="lvl-label"></span>
@@ -136,7 +153,7 @@ function practiceSkeleton() {
         </span>
         <span class="block-info"><span class="pips" id="block-dots"></span><span id="block-label"></span></span>
       </div>
-      <div class="st-group st-run"><button type="button" class="focus-toggle" id="btn-focus" title="Practise only this exercise type until you end it">Only this</button><span class="focus-chip" id="focus-chip" hidden>Only <b id="focus-name"></b><button type="button" id="focus-end" title="End focus: back to the mixed rotation">End</button></span><span id="item-label"></span><span class="pips" id="clean-dots"></span></div>
+      <div class="st-group st-run"><span id="item-label"></span><span class="pips" id="clean-dots"></span></div>
       <div class="st-sub"><span id="diff-label"></span><span id="runs-label"></span></div>
     </section>
     <div class="pv-head">
@@ -199,8 +216,7 @@ function practiceSkeleton() {
   $('#btn-easy').onclick = () => rate(1);
   $('#btn-hard').onclick = () => rate(-1);
   $('#btn-guide').onclick = () => toggleGuide();
-  $('#btn-focus').onclick = () => cur && setFocus(lib.session.focus ? null : cur.family.id);
-  $('#focus-end').onclick = () => setFocus(null);
+  $('#focus-end').onclick = () => showPicker();
   $('#tempo-down').onclick = () => changeTempo(-1);
   $('#tempo-up').onclick = () => changeTempo(1);
 }
@@ -345,21 +361,83 @@ function feedback(text: string, kind: '' | 'success' | 'error' = '') {
 
 const fams = () => (lib.session.focus ? [lib.session.focus] : available(lib, settings.enabled, settings.unlockAll));
 
-/** "Only this": every next exercise from one family until ended (null ends it). */
-function setFocus(f: FamilyId | null) {
-  const was = lib.session.focus;
-  lib.session.focus = f ?? undefined;
+/** Exercises tab: practise only `f` (the Training tab's place is kept). */
+function toExercise(f: FamilyId) {
+  stopAll();
+  if (!lib.session.focus) lib.session.trainingBlock = lib.session.block;
+  const same = lib.session.lastFocus === f && lib.session.focusBlock && lib.session.focusBlock.family === f;
+  lib.session.focus = f;
+  lib.session.lastFocus = f;
+  lib.session.block = same ? lib.session.focusBlock! : planBlock(lib, skill, [f], rng);
+  lib.session.focusBlock = null;
   void saveLib();
-  if (f && (!cur || cur.family.id !== f)) practiseFamily(f);
-  else syncFocus();
-  feedback(f ? `Only ${familyById(f).name} from now on, until you press End.` : was ? `Focus on ${familyById(was).name} ended: back to the mixed rotation after this one.` : '');
+  loadCurrent();
+}
+
+/** Training tab: back to the mixed rotation where it was left. */
+function toTraining() {
+  stopAll();
+  if (lib.session.focus) lib.session.focusBlock = lib.session.block;
+  lib.session.focus = undefined;
+  const b = lib.session.trainingBlock;
+  lib.session.block = b && settings.enabled.includes(b.family) ? b : null;
+  lib.session.trainingBlock = null;
+  void saveLib();
+  loadCurrent();
+}
+
+/** Exercises tab: back to the list of types (the chosen one stays as the tab's place). */
+function showPicker() {
+  stopAll();
+  if (lib.session.focus) lib.session.focusBlock = lib.session.block;
+  lib.session.focus = undefined;
+  lib.session.block = lib.session.trainingBlock ?? null;
+  lib.session.trainingBlock = null;
+  lib.session.lastFocus = undefined;
+  void saveLib();
+  loadCurrent();
+  showView('exercises');
 }
 
 function syncFocus() {
   const f = lib.session.focus;
-  $('#focus-chip').hidden = !f;
-  if (f) $('#focus-name').textContent = familyById(f).name;
-  $('#btn-focus').hidden = !!f;
+  $('#focus-end').hidden = !f;
+  $('#view-practice').classList.toggle('in-focus', !!f);
+  // On the practice screen, the highlighted tab says which mode it is in.
+  if (!$('#view-practice').hidden) {
+    currentTab = f ? 'exercises' : 'practice';
+    for (const t of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) t.classList.toggle('active', t.dataset.view === currentTab);
+  }
+}
+
+function renderExercises() {
+  const el = $('#view-exercises');
+  const unlocked = unlockedFamilies(lib, settings.unlockAll);
+  const cats = [...new Set(FAMILIES.map((f) => f.category))];
+  el.innerHTML = `<section class="panel">
+    <h2>Exercises</h2>
+    <p class="lead">Pick one exercise type and practise only that, as long as you like. The <b>Training</b> tab keeps its own place: the mixed rotation the app plans for you.</p>
+    ${cats
+      .map(
+        (c) => `<h3 class="ex-cat">${esc(c)}</h3><div class="fam-grid">${FAMILIES.filter((f) => f.category === c)
+          .map((f) => {
+            const r = ratingOf(skill, f.id);
+            const locked = !unlocked.includes(f.id);
+            return `<button class="fam${locked ? ' locked' : ''}" data-pick="${f.id}" type="button">
+              <div class="cat">${locked ? 'not unlocked yet' : `level ${fmtLevel(r)}`}</div>
+              <div class="name"><span>${esc(f.name)}</span></div>
+              <div class="meta">${esc(f.blurb)}</div>
+            </button>`;
+          })
+          .join('')}</div>`,
+      )
+      .join('')}
+  </section>`;
+  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-pick]'))
+    b.onclick = () => {
+      toExercise(b.dataset.pick as FamilyId);
+      showView('exercises');
+    };
 }
 
 async function saveLib() {
@@ -381,7 +459,6 @@ function loadCurrent(msg?: string) {
 /** Start a fresh block in one family (from Progress, or the test hook). */
 function practiseFamily(f: FamilyId) {
   stopAll();
-  if (lib.session.focus && lib.session.focus !== f) lib.session.focus = undefined;
   if (item && item.status === 'learning' && item.attempts > 0) skipItem(item);
   lib.session.block = planBlock(lib, skill, [f], rng);
   loadCurrent();
@@ -1790,7 +1867,7 @@ function renderProgress() {
       </div>
       <div class="row" style="margin-top:0.9rem;justify-content:space-between">
         <strong>${esc(familyById(selectedFamily).name)}: scores by key</strong>
-        <span class="row" style="gap:0.5rem"><button class="quiet-button" id="practice-fam" type="button">Practise this now</button><button class="quiet-button${lib.session.focus === selectedFamily ? ' is-on' : ''}" id="focus-fam" type="button" title="Every exercise from this type until you end it">${lib.session.focus === selectedFamily ? 'End focus' : 'Only this'}</button></span>
+        <button class="quiet-button" id="practice-fam" type="button" title="Opens it in the Exercises tab">Practise this</button>
       </div>
       ${keyCells ? `<div class="keys-row">${keyCells}</div>` : '<p class="empty">No runs in this family yet.</p>'}
     </section>
@@ -1843,16 +1920,8 @@ function renderProgress() {
     renderProgress();
   };
   $('#practice-fam').onclick = () => {
-    showView('practice');
-    practiseFamily(selectedFamily!);
-  };
-  $('#focus-fam').onclick = () => {
-    if (lib.session.focus === selectedFamily) {
-      setFocus(null);
-      return renderProgress();
-    }
-    showView('practice');
-    setFocus(selectedFamily!);
+    toExercise(selectedFamily!);
+    showView('exercises');
   };
   $('#export-btn').onclick = async () => {
     const data = await store.exportAll(settings, users);
@@ -2621,7 +2690,7 @@ async function boot() {
   await loadState();
   practiceSkeleton();
   renderUserCtl();
-  for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.onclick = () => showView(b.dataset.view!);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.onclick = () => goTab(b.dataset.view!);
   $('#midi-pill').onclick = () => showView('settings');
   midi.on(onNote);
   midi.onChange(() => {

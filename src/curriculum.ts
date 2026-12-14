@@ -127,8 +127,13 @@ export interface Session {
   lastCategory?: string;
   lastFamily?: FamilyId;
   blocksDone: number;
-  /** "Practise only this": every block comes from this family until focus ends. */
+  /** Exercises tab: every block comes from this family (undefined in the Training tab). */
   focus?: FamilyId;
+  /** The exercise type last chosen in the Exercises tab (also while the Training tab is shown). */
+  lastFocus?: FamilyId;
+  /** Where the other tab left off, so switching tabs does not lose the place. */
+  trainingBlock?: Block | null;
+  focusBlock?: Block | null;
 }
 
 export interface Library {

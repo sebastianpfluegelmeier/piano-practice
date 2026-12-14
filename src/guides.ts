@@ -263,7 +263,7 @@ export const TEXT: Record<FamilyId, { what: string; how: string[]; mistakes: str
       '<b>No hints</b> while a card is up: the keyboard only lights up after you answered.',
     ],
     mistakes: ['Counting lines from a landmark every time: fine at first, but the goal is to see the note and know it.', 'Pressing the right letter in the wrong octave.'],
-    practise: ['Say the note name as you press it.', 'Focus on this exercise for a few minutes (Progress → Focus) when you want to learn notes quickly.'],
+    practise: ['Say the note name as you press it.', 'Pick it in the Exercises tab for a few minutes when you want to learn notes quickly.'],
   },
   reading: {
     what: 'Sight-reading: a new tune every time, and each bar only appears while you play the one before it. You learn to read ahead and to keep going.',

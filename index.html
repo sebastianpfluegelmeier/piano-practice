@@ -22,7 +22,8 @@
     <header class="topbar">
       <h1>Piano Practice</h1>
       <nav class="activity-tabs" aria-label="Views">
-        <button class="activity-tab active" data-view="practice" type="button">Practice</button>
+        <button class="activity-tab active" data-view="practice" type="button" title="Mixed training: the app picks the exercises">Training</button>
+        <button class="activity-tab" data-view="exercises" type="button" title="Pick one exercise type and practise only that">Exercises</button>
         <button class="activity-tab" data-view="progress" type="button">Progress</button>
         <button class="activity-tab" data-view="guide" type="button">Guide</button>
         <button class="activity-tab" data-view="settings" type="button">Settings</button>
@@ -33,6 +34,7 @@
       </div>
     </header>
     <section class="view" id="view-practice"><p class="empty">Loading…</p></section>
+    <section class="view" id="view-exercises" hidden></section>
     <section class="view" id="view-progress" hidden></section>
     <section class="view" id="view-guide" hidden></section>
     <section class="view" id="view-settings" hidden></section>
