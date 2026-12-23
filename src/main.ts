@@ -19,6 +19,7 @@ import {
 import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
+import { IdeasView } from './ideasView';
 import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, type Card, type FlashState, type RoundAnswer } from './flashcards';
 import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
@@ -44,6 +45,7 @@ let item: Item | null = null;
 let runs: RunRecord[] = [];
 const midi = new Midi();
 const audio = new Audio();
+let ideas: IdeasView | null = null;
 let kb: Keyboard;
 const rng = makeRng(randomSeed());
 
@@ -75,6 +77,20 @@ let currentTab = 'practice';
 
 /** Tab buttons: Training (mixed) and Exercises (one type) share the practice screen. */
 function goTab(v: string) {
+  if (currentTab === 'ideas' && v !== 'ideas') ideas?.leave();
+  if (v === 'ideas') {
+    stopAll();
+    if (!ideas)
+      ideas = new IdeasView({
+        audio, midi, uid,
+        latencyMs: () => settings.latencyMs,
+        metronomeVolume: () => settings.metronome,
+        stopOthers: () => stopAll(),
+      });
+    showView('ideas');
+    void ideas.load().then(() => ideas!.render());
+    return;
+  }
   if (v === 'practice' && lib.session.focus) toTraining();
   else if (v === 'exercises' && !lib.session.focus && lib.session.lastFocus && currentTab !== 'exercises') toExercise(lib.session.lastFocus);
   else if (v === 'exercises' && currentTab === 'exercises' && lib.session.focus) return showPicker();
@@ -2664,6 +2680,11 @@ async function loadState() {
   skill = await store.loadSkill(uid());
   lib = await store.loadLibrary(uid());
   flash = await store.loadFlash(uid());
+  if (ideas) {
+    ideas.leave();
+    await ideas.load();
+    if (currentTab === 'ideas') ideas.render();
+  }
   // Replace unfinished exercises made by older generators (random-root chord drills, one-key rhythms).
   const stale = new Set(
     lib.items

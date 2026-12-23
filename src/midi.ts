@@ -70,6 +70,22 @@ export class Midi {
   inputId = 'all';
   outputId = 'synth';
   private listeners = new Set<Listener>();
+  private pedalListeners = new Set<(down: boolean, t: number) => void>();
+
+  /** Sustain pedal (CC 64) changes. */
+  onPedal(fn: (down: boolean, t: number) => void) {
+    this.pedalListeners.add(fn);
+    return () => this.pedalListeners.delete(fn);
+  }
+
+  /** Send a control change (e.g. the sustain pedal) to the selected output. False when there is none. */
+  sendCC(cc: number, value: number, atPerf: number): boolean {
+    if (this.outputId === 'synth' || !this.access) return false;
+    const out = this.access.outputs.get(this.outputId);
+    if (!out) return false;
+    out.send([0xb0, cc, value], atPerf);
+    return true;
+  }
   private changeListeners = new Set<() => void>();
   private qwertyOctave = 4;
   private qwertyDown = new Map<string, number>();
@@ -142,6 +158,7 @@ export class Midi {
     const t = this.timing.time(e.timeStamp, performance.now());
     if (cmd === 0x90 && d[2] > 0) this.emit({ type: 'on', midi: d[1], vel: d[2], t });
     else if (cmd === 0x80 || (cmd === 0x90 && d[2] === 0)) this.emit({ type: 'off', midi: d[1], vel: 0, t });
+    else if (cmd === 0xb0 && d[1] === 64) for (const l of this.pedalListeners) l(d[2] >= 64, t);
   }
 
   /** Send a note to the selected output. Returns false when the browser synth should play it. */

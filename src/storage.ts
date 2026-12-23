@@ -1,3 +1,4 @@
+import type { Idea } from './ideas';
 import { emptyFlash, type FlashState } from './flashcards';
 // IndexedDB persistence (runs + key/value state) with an in-memory fallback.
 import type { FamilyId, RunRecord } from './types';
@@ -108,7 +109,7 @@ export async function createUser(users: Users, name: string, entry: Entry, initi
 
 /** Delete a player's runs, levels and exercises (the profile entry stays). */
 export async function clearUserData(uid: string) {
-  for (const name of ['library', 'skill', 'flash']) await delKV(keyFor(name, uid));
+  for (const name of ['library', 'skill', 'flash', 'ideas']) await delKV(keyFor(name, uid));
   mem.runs = mem.runs.filter((r) => (r.user ?? DEFAULT_USER) !== uid);
   const all = await tx<RunRecord[]>('runs', 'readonly', (s) => s.getAll());
   for (const r of all ?? []) if ((r.user ?? DEFAULT_USER) === uid) await tx('runs', 'readwrite', (s) => s.delete(r.id));
@@ -214,6 +215,14 @@ export async function saveSkill(s: SkillState, uid: string) {
   await setKV(keyFor('skill', uid), s);
 }
 
+export async function loadIdeas(uid: string): Promise<Idea[]> {
+  return getKV<Idea[]>(keyFor('ideas', uid), []);
+}
+
+export async function saveIdeas(ideas: Idea[], uid: string) {
+  await setKV(keyFor('ideas', uid), ideas);
+}
+
 export async function loadFlash(uid: string): Promise<FlashState> {
   return { ...emptyFlash(), ...(await getKV<Partial<FlashState>>(keyFor('flash', uid), {})) };
 }
@@ -242,14 +251,14 @@ export interface ExportFile {
   runs: RunRecord[];
   /** v3: every player. */
   users?: Users;
-  players?: Record<string, { skill: SkillState; library: Library; prefs: UserPrefs }>;
+  players?: Record<string, { skill: SkillState; library: Library; prefs: UserPrefs; flash?: FlashState; ideas?: Idea[] }>;
 }
 
 /** Backup of every player (v3). The top-level skill/library are the current player's, for older readers. */
 export async function exportAll(settings: Settings, users: Users): Promise<ExportFile> {
   const players: NonNullable<ExportFile['players']> = {};
   for (const u of users.list) {
-    players[u.id] = { skill: await loadSkill(u.id), library: await loadLibrary(u.id), prefs: userPart(await loadSettings(u.id)) };
+    players[u.id] = { skill: await loadSkill(u.id), library: await loadLibrary(u.id), prefs: userPart(await loadSettings(u.id)), flash: await loadFlash(u.id), ideas: await loadIdeas(u.id) };
   }
   const cur = players[users.current];
   return {
@@ -272,6 +281,8 @@ export async function importAll(data: ExportFile, users: Users): Promise<string>
       await saveSkill(p.skill, uid);
       await saveLibrary(p.library, uid);
       await setKV(`prefs@${uid}`, p.prefs);
+      if (p.flash) await saveFlash(p.flash, uid);
+      if (p.ideas) await saveIdeas(p.ideas, uid);
     }
     for (const r of data.runs) await addRun(r);
     return `${data.users.list.length} player${data.users.list.length === 1 ? '' : 's'}, ${data.runs.length} runs`;

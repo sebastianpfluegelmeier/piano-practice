@@ -35,6 +35,8 @@ Each run repeats short patterns back to back (up to 4×, about 30 seconds per ru
 
 **Note flashcards** (Reading): one written note at a time, no metronome; press its key and the next appears. The set starts with middle C in both clefs, treble G and bass F, and grows one note at a time (only once every note is answered right three times in a row within 3 s), outwards to all 88 keys with ledger lines and sharp/flat spellings. Accuracy is 90 % of the score, speed up to 10 %.
 
+**Ideas:** record from the piano to a metronome (tempo, 4/4·3/4·2/4, optional count-in bar). The notes are written down while you play: auto-quantized per beat (eighths, sixteenths or triplets, whichever fits), key detected, split into the two hands, ties over bar lines; pickups in the count-in bar are kept. Ideas are kept in a list per player, played back as played (with the pedal) or as written with the notes lighting up, re-quantized, renamed, exported as a MIDI file.
+
 **Two practice tabs:** **Training** is the mixed rotation the app plans; **Exercises** lists every exercise type: pick one and practise only that. Each tab keeps its own place when you switch.
 
 A fourth tab, **Guide**, collects every explanation: piano basics, reading the notes, how runs are scored, the "How to play" text of every exercise type, and two reference articles: **Scale fingering** (principles, recurring patterns, and a table plus keyboard picture for all 12 major, 12 harmonic minor and 12 melodic minor scales, both hands) and **Arpeggio fingering** (all major and minor triads). Searchable. Each "How to play" pop-up links to its article.
