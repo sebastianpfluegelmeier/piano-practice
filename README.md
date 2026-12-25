@@ -84,6 +84,8 @@ A new player picks where to start. These are starting points on one path, not se
 
 ## Timing and latency
 
+- **Metronome on the piano** (Settings → Metronome sound): clicks go to the piano's GM2 drum part (channel 10: wood blocks, click and bell, or side stick), each sent 60 ms ahead with its exact time so Stop works at once. Without a piano they play on the device. Latency is stored separately for piano and device. Playback goes to channel 4 on Roland pianos, which is the tone selected on the FP-10.
+
 - **Latency calibration with the microphone** (Settings → Calibrate with microphone): the iPad records its own metronome clicks (output + microphone delay), then a few piano notes together with their MIDI timestamps (microphone delay − MIDI delay). The difference is the latency, and the microphone's own delay cancels out, so how precisely you play doesn't matter. Needs the iPad speaker and the piano's speakers (no headphones). The tap calibration is still there as a fallback.
 - **Loudness calibration** (Settings → Dynamics): play middle C 20 times from as soft as possible to as loud as possible; the microphone level of each attack is paired with its velocity and a monotone curve is fitted. Dynamics (evenness, accents, live "too loud/soft") are then judged on how loud notes actually sound on this piano rather than on raw velocity.
 - Timing, dynamics and articulation scores use a gentle curve (80 → 90, 60 → 79); accuracy (mistakes) is not curved.

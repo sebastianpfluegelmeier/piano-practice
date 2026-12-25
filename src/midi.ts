@@ -63,6 +63,28 @@ export class MidiTiming {
   }
 }
 
+export type ClickKind = 'accent' | 'beat' | 'sub';
+export type ClickSound = 'wood' | 'click' | 'stick';
+
+/** GM2 Standard drum set (Roland's rhythm set list): [accent, other clicks]. */
+export const CLICK_NOTES: Record<ClickSound, [number, number]> = {
+  wood: [76, 77], // high / low wood block
+  click: [34, 33], // metronome bell / click
+  stick: [37, 37], // side stick, accent by loudness
+};
+
+/** Drum velocity for a click at metronome volume 0..1 (0 = silent). */
+export function clickVelocity(kind: ClickKind, volume: number): number {
+  if (volume <= 0) return 0;
+  const v = Math.min(1, volume) * { accent: 1, beat: 0.75, sub: 0.35 }[kind];
+  return Math.max(1, Math.round(127 * v));
+}
+
+const isRoland = (name: string | null | undefined) => /roland|\bfp-?\d/i.test(name ?? '');
+
+/** The FP-10 plays its selected tone on channel 4 only (other channels: generic GM2 sounds). Zero-based. */
+const toneChannel = (out: MIDIOutput) => (isRoland(out.name) ? 3 : 0);
+
 export class Midi {
   timing = new MidiTiming();
   status: MidiStatus = 'pending';
@@ -78,13 +100,53 @@ export class Midi {
     return () => this.pedalListeners.delete(fn);
   }
 
+  /** The connected Roland output (or the only output there is), whatever id it has today. */
+  piano(): MIDIOutput | null {
+    const outs = this.outputs().filter((o) => o.state !== 'disconnected');
+    return outs.find((o) => o.id === this.outputId) ?? outs.find((o) => isRoland(o.name)) ?? (outs.length === 1 ? outs[0] : null);
+  }
+
+  /**
+   * Where playback goes; null = the browser plays. The piano gets a new id when it changes between
+   * USB and Bluetooth, so a chosen output that is gone falls back to the connected piano.
+   */
+  output(): MIDIOutput | null {
+    return this.outputId === 'synth' ? null : this.piano();
+  }
+
   /** Send a control change (e.g. the sustain pedal) to the selected output. False when there is none. */
   sendCC(cc: number, value: number, atPerf: number): boolean {
-    if (this.outputId === 'synth' || !this.access) return false;
-    const out = this.access.outputs.get(this.outputId);
+    const out = this.output();
     if (!out) return false;
-    out.send([0xb0, cc, value], atPerf);
+    out.send([0xb0 | toneChannel(out), cc, value], atPerf);
     return true;
+  }
+
+  private drumsReady: MIDIOutput | null = null;
+
+  /** One metronome click on the piano's drum part. False when no piano is connected. */
+  drum(sound: ClickSound, kind: ClickKind, volume: number, atPerf: number): boolean {
+    const out = this.piano();
+    if (!out) return false;
+    try {
+      if (this.drumsReady !== out) {
+        // Channel 10: GM2 drum bank, Standard set, full part volume.
+        out.send([0xb9, 0, 120]);
+        out.send([0xb9, 32, 0]);
+        out.send([0xc9, 0]);
+        out.send([0xb9, 7, 127]);
+        this.drumsReady = out;
+      }
+      const vel = clickVelocity(kind, volume);
+      if (vel > 0) {
+        const note = CLICK_NOTES[sound][kind === 'accent' ? 0 : 1];
+        out.send([0x99, note, vel], atPerf);
+        out.send([0x89, note, 0], atPerf + 60);
+      }
+      return true;
+    } catch {
+      return false; // unplugged in this moment
+    }
   }
   private changeListeners = new Set<() => void>();
   private qwertyOctave = 4;
@@ -163,23 +225,23 @@ export class Midi {
 
   /** Send a note to the selected output. Returns false when the browser synth should play it. */
   send(midi: number, vel: number, atPerf: number, durMs: number): boolean {
-    if (this.outputId === 'synth' || !this.access) return false;
-    const out = this.access.outputs.get(this.outputId);
+    const out = this.output();
     if (!out) return false;
-    out.send([0x90, midi, vel], atPerf);
-    out.send([0x80, midi, 0], atPerf + durMs);
+    const ch = toneChannel(out);
+    out.send([0x90 | ch, midi, vel], atPerf);
+    out.send([0x80 | ch, midi, 0], atPerf + durMs);
     return true;
   }
 
   allNotesOff() {
-    const out = this.access?.outputs.get(this.outputId);
+    const out = this.output();
     if (!out) return;
     try {
       (out as MIDIOutput & { clear?: () => void }).clear?.();
     } catch {
       /* not supported everywhere */
     }
-    out.send([0xb0, 123, 0]);
+    out.send([0xb0 | toneChannel(out), 123, 0]);
   }
 
   private bindQwerty() {

@@ -2147,10 +2147,38 @@ async function saveSettings() {
   await store.saveSettings(settings, uid());
 }
 
+/** Send the metronome to the piano's drum part, or play it here. */
+function applyMetronomeSound() {
+  const s = settings.metronomeSound;
+  audio.clickOut = s === 'browser' ? null : (kind, volume, at) => midi.drum(s, kind, volume, at);
+}
+
+function setMetronomeSound(next: typeof settings.metronomeSound) {
+  // A click from the piano arrives over MIDI, one from here through the speaker: separate latencies.
+  if ((next === 'browser') !== (settings.metronomeSound === 'browser')) {
+    const now = settings.latencyMs;
+    settings.latencyMs = settings.latencyOther ?? now;
+    settings.latencyOther = now;
+  }
+  settings.metronomeSound = next;
+  applyMetronomeSound();
+  void saveSettings();
+}
+
+/** Two bars of 4/4 at 100 BPM. */
+function testMetronome() {
+  stopAll();
+  const ctx = audio.ensure();
+  audio.volume = settings.metronome;
+  audio.clicks(ctx.currentTime + 0.3, 0.6, 0, 8, 4);
+}
+
 function renderSettings() {
   const el = $('#view-settings');
   const ins = midi.inputs();
   const outs = midi.outputs();
+  const outSel = midi.output()?.id ?? 'synth';
+  const metSel = settings.metronomeSound;
   const opt = (v: string, label: string, sel: string) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
   el.innerHTML = `
     ${usersPanel()}
@@ -2162,9 +2190,14 @@ function renderSettings() {
           <small>${midi.status === 'unsupported' ? 'This browser has no Web MIDI. On iPad open the app in MIDIWeb Browser; on a Mac use Chrome or Edge. The on-screen and computer keyboard (A W S E D F …) still work.' : 'The FP-10 shows up as a USB or Bluetooth MIDI device.'}</small>
         </label>
         <label class="field"><span>Sound for “Listen”</span>
-          <select id="s-out">${opt('synth', 'Browser sound', settings.outputId)}${outs.map((o) => opt(o.id, `${o.name ?? o.id} (piano plays)`, settings.outputId)).join('')}</select>
-          <small>Pick the FP-10 to hear examples on the piano itself.</small>
+          <select id="s-out">${opt('synth', 'Browser sound', outSel)}${outs.map((o) => opt(o.id, `${o.name ?? o.id} (piano plays)`, outSel)).join('')}</select>
+          <small>Also used for playback in Ideas. Pick the FP-10 to hear it on the piano, in the tone selected there.</small>
         </label>
+        <div class="field"><span>Metronome sound</span>
+          <div class="row"><select id="s-met" aria-label="Metronome sound">${opt('browser', 'This device', metSel)}${opt('wood', 'Piano: wood block', metSel)}${opt('click', 'Piano: click and bell', metSel)}${opt('stick', 'Piano: side stick', metSel)}</select>
+          <button class="quiet-button" id="s-mettest" type="button">Test</button></div>
+          <small>${metSel === 'browser' ? 'The piano can play the click through its own speakers or headphones.' : `${midi.piano() ? '' : '<b>No piano connected: the click plays on this device.</b> '}Latency is kept separately for the piano and for this device: calibrate once after switching.`}</small>
+        </div>
         <label class="field"><span>Metronome volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}"></label>
         <div class="field"><span>Latency compensation</span>
           <div class="row"><input id="s-lat" type="number" step="1" min="-200" max="300" value="${settings.latencyMs}" style="width:7rem"> <span>ms</span>
@@ -2244,6 +2277,12 @@ function renderSettings() {
     midi.outputId = settings.outputId;
     void saveSettings();
   };
+  ($('#s-met') as HTMLSelectElement).onchange = (e) => {
+    audio.stopAll();
+    setMetronomeSound((e.target as HTMLSelectElement).value as typeof settings.metronomeSound);
+    renderSettings();
+  };
+  $('#s-mettest').onclick = testMetronome;
   ($('#s-vol') as HTMLInputElement).oninput = (e) => {
     settings.metronome = Number((e.target as HTMLInputElement).value);
     void saveSettings();
@@ -2704,6 +2743,7 @@ async function loadState() {
   runs = await store.allRuns(uid());
   midi.inputId = settings.inputId;
   midi.outputId = settings.outputId;
+  applyMetronomeSound();
   setTheme(settings.theme);
 }
 

@@ -1,9 +1,15 @@
 // Metronome and a small piano-ish synth on Web Audio, with a clock bridge to performance.now().
 
+/** How long before its time a click is sent to the piano. */
+const CLICK_LEAD_MS = 60;
+
 export class Audio {
   ctx: AudioContext | null = null;
   volume = 0.6;
   private runGain: GainNode | null = null;
+  /** Plays a click somewhere else (the piano) at a performance.now() time; false = play it here. */
+  clickOut: ((kind: 'accent' | 'beat' | 'sub', volume: number, atPerf: number) => boolean) | null = null;
+  private clickTimers = new Set<number>();
 
   private mediaEl: HTMLAudioElement | null = null;
   /** While the microphone records, the iOS audio session must allow input. */
@@ -135,6 +141,8 @@ export class Audio {
   }
 
   stopAll() {
+    for (const t of this.clickTimers) clearTimeout(t);
+    this.clickTimers.clear();
     if (this.runGain) {
       try {
         this.runGain.disconnect();
@@ -148,12 +156,28 @@ export class Audio {
   /** kind: 'accent' (bar start), 'beat', or 'sub' (a soft, short tick between beats). */
   click(at: number, kind: boolean | 'accent' | 'beat' | 'sub') {
     const k = kind === true ? 'accent' : kind === false ? 'beat' : kind;
+    if (!this.clickOut) return this.clickHere(at, k, this.volume);
+    // MIDI messages cannot be reliably taken back once sent, so each click is sent only just
+    // before its time (with its exact timestamp): Stop then really stops the metronome.
+    const volume = this.volume;
+    const timer = window.setTimeout(
+      () => {
+        this.clickTimers.delete(timer);
+        if (!this.clickOut?.(k, volume, this.stablePerfAt(at))) this.clickHere(at, k, volume);
+      },
+      Math.max(0, this.perfAt(at) - performance.now() - CLICK_LEAD_MS),
+    );
+    this.clickTimers.add(timer);
+  }
+
+  private clickHere(at: number, k: 'accent' | 'beat' | 'sub', volume: number) {
     const ctx = this.ensure();
+    at = Math.max(at, ctx.currentTime);
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'square';
     osc.frequency.value = k === 'accent' ? 1760 : k === 'beat' ? 1175 : 2350;
-    const v = (k === 'accent' ? 0.32 : k === 'beat' ? 0.2 : 0.07) * this.volume;
+    const v = (k === 'accent' ? 0.32 : k === 'beat' ? 0.2 : 0.07) * volume;
     const len = k === 'sub' ? 0.02 : 0.045;
     g.gain.setValueAtTime(0, at);
     g.gain.linearRampToValueAtTime(v, at + 0.001);

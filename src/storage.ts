@@ -3,6 +3,7 @@ import { emptyFlash, type FlashState } from './flashcards';
 // IndexedDB persistence (runs + key/value state) with an in-memory fallback.
 import type { FamilyId, RunRecord } from './types';
 import { emptySkill, type SkillState } from './skill';
+import type { ClickSound } from './midi';
 import type { LoudnessModel } from './miccalib';
 import { emptyLibrary, type Entry, type Library } from './curriculum';
 
@@ -12,6 +13,10 @@ export interface Settings {
   enabled: FamilyId[];
   hints: boolean;
   metronome: number; // 0..1
+  /** Metronome from this device, or a drum sound of the piano over MIDI. */
+  metronomeSound: 'browser' | ClickSound;
+  /** Latency of the metronome place not in use (device / piano): each has its own. */
+  latencyOther: number | null;
   /** Measured loudness per velocity of this piano (device setting), see miccalib.ts. */
   loudness: LoudnessModel | null;
   inputId: string;
@@ -47,6 +52,8 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: ['scale', 'arpeggio', 'thumbUnder', 'thirds', 'ricochet', 'octaves', 'trill', 'rotation', 'independence', 'slurs', 'chords', 'progression', 'rhythm', 'coordination'],
   hints: true,
   metronome: 0.6,
+  metronomeSound: 'browser',
+  latencyOther: null,
   loudness: null,
   inputId: 'all',
   outputId: 'synth',
