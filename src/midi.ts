@@ -73,6 +73,15 @@ export const CLICK_NOTES: Record<ClickSound, [number, number]> = {
   stick: [37, 37], // side stick, accent by loudness
 };
 
+/**
+ * Ways to get a click out of the piano: drum part with timestamps (steadiest), drum part sent at the
+ * moment it is due, the GM2 woodblock tone on a normal channel, or a high note of the piano tone.
+ */
+export type ClickVia = 'timed' | 'now' | 'tone' | 'piano';
+
+/** Channel 10: GM2 drum bank, Standard set, full part volume. */
+const DRUM_SETUP = [[0xb9, 0, 120], [0xb9, 32, 0], [0xc9, 0], [0xb9, 7, 127]];
+
 /** Drum velocity for a click at metronome volume 0..1 (0 = silent). */
 export function clickVelocity(kind: ClickKind, volume: number): number {
   if (volume <= 0) return 0;
@@ -122,31 +131,48 @@ export class Midi {
     return true;
   }
 
-  private drumsReady: MIDIOutput | null = null;
+  private clicksReady = '';
 
-  /** One metronome click on the piano's drum part. False when no piano is connected. */
-  drum(sound: ClickSound, kind: ClickKind, volume: number, atPerf: number): boolean {
+  /** One metronome click on the piano, by the given way. False when no piano is connected. */
+  drum(sound: ClickSound, kind: ClickKind, volume: number, atPerf: number, via: ClickVia = 'timed'): boolean {
     const out = this.piano();
     if (!out) return false;
+    const vel = clickVelocity(kind, volume);
+    const accent = kind === 'accent';
+    const setup: Record<ClickVia, number[][]> = {
+      timed: DRUM_SETUP,
+      now: DRUM_SETUP,
+      // GM2 tone "Woodblock" on channel 2.
+      tone: [[0xb1, 0, 121], [0xb1, 32, 0], [0xc1, 115], [0xb1, 7, 127]],
+      piano: [],
+    };
+    const ch = { timed: 9, now: 9, tone: 1, piano: toneChannel(out) }[via];
+    const note = via === 'tone' ? (accent ? 84 : 77) : via === 'piano' ? (accent ? 103 : 96) : CLICK_NOTES[sound][accent ? 0 : 1];
     try {
-      if (this.drumsReady !== out) {
-        // Channel 10: GM2 drum bank, Standard set, full part volume.
-        out.send([0xb9, 0, 120]);
-        out.send([0xb9, 32, 0]);
-        out.send([0xc9, 0]);
-        out.send([0xb9, 7, 127]);
-        this.drumsReady = out;
+      const key = `${out.id}/${via}`;
+      if (this.clicksReady !== key) {
+        for (const m of setup[via]) out.send(m);
+        this.clicksReady = key;
       }
-      const vel = clickVelocity(kind, volume);
-      if (vel > 0) {
-        const note = CLICK_NOTES[sound][kind === 'accent' ? 0 : 1];
-        out.send([0x99, note, vel], atPerf);
-        out.send([0x89, note, 0], atPerf + 60);
+      if (vel <= 0) return true;
+      if (via === 'timed') {
+        out.send([0x90 | ch, note, vel], atPerf);
+        out.send([0x80 | ch, note, 0], atPerf + 60);
+      } else {
+        // For MIDI browsers that do not handle timestamps: sent at the moment it is due.
+        const wait = Math.max(0, atPerf - performance.now());
+        setTimeout(() => out.send([0x90 | ch, note, vel]), wait);
+        setTimeout(() => out.send([0x80 | ch, note, 0]), wait + 60);
       }
       return true;
     } catch {
       return false; // unplugged in this moment
     }
+  }
+
+  /** Set the sound up again before the next click (the piano may have been switched off and on). */
+  resetClicks() {
+    this.clicksReady = '';
   }
   private changeListeners = new Set<() => void>();
   private qwertyOctave = 4;

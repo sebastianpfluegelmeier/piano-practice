@@ -59,3 +59,15 @@ it('Stop cancels clicks not yet sent to the piano', () => {
   expect(got).toEqual(['accent']);
   vi.unstubAllGlobals();
 });
+
+it('other ways to click: sent when due without timestamps, woodblock tone, high piano note', () => {
+  vi.useFakeTimers();
+  const { m, sent } = setup('FP-10 Bluetooth');
+  const at = performance.now() + 60;
+  for (const via of ['now', 'tone', 'piano'] as const) m.drum('wood', 'accent', 1, at, via);
+  expect(sent.some((x) => (x.d[0] & 0xf0) === 0x90)).toBe(false); // not before their time
+  vi.advanceTimersByTime(200);
+  const on = sent.filter((x) => (x.d[0] & 0xf0) === 0x90);
+  expect(on.map((x) => [x.d[0], x.t])).toEqual([[0x99, undefined], [0x91, undefined], [0x93, undefined]]);
+  expect(sent.filter((x) => (x.d[0] & 0xf0) === 0x80).length).toBe(3);
+});

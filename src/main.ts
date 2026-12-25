@@ -1,5 +1,5 @@
 import './style.css';
-import { Midi, type NoteMsg } from './midi';
+import { Midi, type NoteMsg, type ClickVia } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
 import { articles } from './wiki';
@@ -2153,7 +2153,7 @@ async function saveSettings() {
 /** Send the metronome to the piano's drum part, or play it here. */
 function applyMetronomeSound() {
   const s = settings.metronomeSound;
-  audio.clickOut = s === 'browser' ? null : (kind, volume, at) => midi.drum(s, kind, volume, at);
+  audio.clickOut = s === 'browser' ? null : (kind, volume, at) => midi.drum(s, kind, volume, at, settings.metronomeVia);
 }
 
 function setMetronomeSound(next: typeof settings.metronomeSound) {
@@ -2168,9 +2168,25 @@ function setMetronomeSound(next: typeof settings.metronomeSound) {
   void saveSettings();
 }
 
+const CLICK_VIAS: [ClickVia, string][] = [
+  ['timed', '1 Drums'],
+  ['now', '2 Drums, direct'],
+  ['tone', '3 Wood block tone'],
+  ['piano', '4 High piano note'],
+];
+
+/** "I hear nothing": try each way of sending the click; the last one tapped is used. */
+function clickCheckHtml(): string {
+  const out = midi.piano();
+  return `<div class="click-check"><b>No sound from the piano?</b> Tap 1 to 4 and stop at the first one you hear: it stays selected.
+    <div class="row">${CLICK_VIAS.map(([v, l]) => `<button class="quiet-button${settings.metronomeVia === v ? ' is-on' : ''}" type="button" data-via="${v}">${l}</button>`).join('')}</div>
+    <small>Sending to: ${out ? esc(out.name ?? out.id) : 'nothing'}. MIDI outputs found: ${midi.outputs().map((o) => esc(o.name ?? o.id)).join(', ') || 'none'}.</small></div>`;
+}
+
 /** Two bars of 4/4 at 100 BPM. */
 function testMetronome() {
   stopAll();
+  midi.resetClicks();
   const ctx = audio.ensure();
   audio.volume = settings.metronome;
   audio.clicks(ctx.currentTime + 0.3, 0.6, 0, 8, 4);
@@ -2200,6 +2216,7 @@ function renderSettings() {
           <div class="row"><select id="s-met" aria-label="Metronome sound">${opt('browser', 'This device', metSel)}${opt('wood', 'Piano: wood block', metSel)}${opt('click', 'Piano: click and bell', metSel)}${opt('stick', 'Piano: side stick', metSel)}</select>
           <button class="quiet-button" id="s-mettest" type="button">Test</button></div>
           <small>${metSel === 'browser' ? 'The piano can play the click through its own speakers or headphones.' : `${midi.piano() ? '' : '<b>No piano connected: the click plays on this device.</b> '}Latency is kept separately for the piano and for this device: calibrate once after switching.`}</small>
+          ${metSel === 'browser' ? '' : clickCheckHtml()}
         </div>
         <label class="field"><span>Metronome volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}"></label>
         <div class="field"><span>Latency compensation</span>
@@ -2286,6 +2303,13 @@ function renderSettings() {
     renderSettings();
   };
   $('#s-mettest').onclick = testMetronome;
+  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-via]'))
+    b.onclick = () => {
+      settings.metronomeVia = b.dataset.via as ClickVia;
+      void saveSettings();
+      for (const x of el.querySelectorAll('[data-via]')) x.classList.toggle('is-on', x === b);
+      testMetronome();
+    };
   ($('#s-vol') as HTMLInputElement).oninput = (e) => {
     settings.metronome = Number((e.target as HTMLInputElement).value);
     void saveSettings();

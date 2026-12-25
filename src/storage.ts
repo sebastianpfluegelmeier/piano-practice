@@ -3,7 +3,7 @@ import { emptyFlash, type FlashState } from './flashcards';
 // IndexedDB persistence (runs + key/value state) with an in-memory fallback.
 import type { FamilyId, RunRecord } from './types';
 import { emptySkill, type SkillState } from './skill';
-import type { ClickSound } from './midi';
+import type { ClickSound, ClickVia } from './midi';
 import type { LoudnessModel } from './miccalib';
 import { emptyLibrary, type Entry, type Library } from './curriculum';
 
@@ -15,6 +15,8 @@ export interface Settings {
   metronome: number; // 0..1
   /** Metronome from this device, or a drum sound of the piano over MIDI. */
   metronomeSound: 'browser' | ClickSound;
+  /** How the click reaches the piano (what works depends on the MIDI browser and the piano). */
+  metronomeVia: ClickVia;
   /** Latency of the metronome place not in use (device / piano): each has its own. */
   latencyOther: number | null;
   /** Measured loudness per velocity of this piano (device setting), see miccalib.ts. */
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hints: true,
   metronome: 0.6,
   metronomeSound: 'browser',
+  metronomeVia: 'timed',
   latencyOther: null,
   loudness: null,
   inputId: 'all',

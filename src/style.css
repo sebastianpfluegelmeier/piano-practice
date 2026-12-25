@@ -623,3 +623,7 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .quiet-button.danger { color: var(--danger); }
 @media (max-width: 46rem) { .ideas-main { grid-template-columns: minmax(0, 1fr); } }
 @media (min-width: 46rem) and (max-width: 75rem) { h1 { display: none; } }
+
+.click-check { margin-top: 0.5rem; font-size: 0.88rem; }
+.click-check .row { flex-wrap: wrap; margin: 0.4rem 0; }
+.click-check .is-on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
