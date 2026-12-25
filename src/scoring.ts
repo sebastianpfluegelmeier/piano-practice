@@ -1,3 +1,4 @@
+import { soundEndOf } from './pedal';
 import { isStruck, type Exercise, type NoteEvent, type NoteResult, type PlayedNote, type RunScores, type Hand } from './types';
 import { mod } from './theory';
 
@@ -295,7 +296,9 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
         const held = p.off - p.on;
         if (lim.min !== undefined) {
           artN++;
-          if (held >= lim.min) artOk++;
+          // The pedal keeps a note sounding, except where holding the key is the exercise.
+          const length = lim.why === 'hold' ? held : soundEndOf(p) - p.on;
+          if (length >= lim.min) artOk++;
         }
         if (lim.max !== undefined) {
           artN++;
@@ -311,7 +314,8 @@ export function scoreRun(ex: Exercise, played: PlayedNote[], passThreshold = 80)
           if (!q) continue;
           const mates = l.filter((x) => Math.abs(x.e.beat - e.beat) < 1e-6).map((x) => match.get(x.i)).filter((x): x is PlayedNote => !!x && x.off !== null);
           artN++;
-          if (mates.some((m) => m.off! >= q.on - 30)) artOk++;
+          // In pieces the pedal connects notes too; in drills legato is finger work.
+          if (mates.some((m) => (ex.family === 'piece' ? soundEndOf(m) : m.off!) >= q.on - 30)) artOk++;
         }
       }
     }

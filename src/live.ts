@@ -35,6 +35,8 @@ interface Target {
   /** How long it should be held, from the moment it was played (see lengthLimits). */
   min?: number;
   max?: number;
+  /** The key itself has to stay down (hold exercises): the pedal does not help. */
+  finger?: boolean;
 }
 
 export class LiveJudge {
@@ -49,7 +51,10 @@ export class LiveJudge {
   /** Keys down that matched a written note: when they went down, and whether "too long" was said. */
   private held = new Map<number, { g: Target; on: number; flagged: boolean }>();
 
-  constructor(private ex: Exercise) {
+  /** Keys released too early, but still sounding through the pedal. */
+  private ringing = new Map<number, { g: Target; on: number }>();
+
+  constructor(private ex: Exercise, private pedal = false) {
     this.beatMs = 60000 / ex.bpm;
     this.tol = exerciseTolerance(ex);
     const onsets = ex.slots ? ex.slots.map((x) => x.beat) : ex.events.filter(isStruck).map((e) => e.beat);
@@ -72,7 +77,7 @@ export class LiveJudge {
         end += next.dur;
       }
       const lim = lengthLimits(ex, i, this.beatMs);
-      this.targets.push({ i, midi: e.midi, t, win, sustain: sustain * this.beatMs, level: e.level ?? 1, beat: e.beat, done: false, min: lim.min, max: lim.max });
+      this.targets.push({ i, midi: e.midi, t, win, sustain: sustain * this.beatMs, level: e.level ?? 1, beat: e.beat, done: false, min: lim.min, max: lim.max, finger: lim.why === 'hold' });
     }
   }
 
@@ -96,6 +101,7 @@ export class LiveJudge {
       return { kind: near ? 'extra' : 'wrong', midi, beat: t / this.beatMs };
     }
     best.done = true;
+    this.ringing.delete(midi);
     this.held.set(midi, { g: best, on: t, flagged: false });
     const err = t - best.t;
     const kind: LiveKind = Math.abs(err) <= this.tol ? 'ok' : err < 0 ? 'early' : 'late';
@@ -108,9 +114,23 @@ export class LiveJudge {
     if (!h) return null;
     this.held.delete(midi);
     const len = t - h.on;
+    if (h.g.min !== undefined && len < h.g.min && this.pedal && !h.g.finger) {
+      this.ringing.set(midi, { g: h.g, on: h.on });
+      return null;
+    }
     if (h.g.min !== undefined && len < h.g.min) return { kind: 'short', index: h.g.i, midi, beat: h.g.beat };
     if (!h.flagged && h.g.max !== undefined && len > h.g.max) return { kind: 'long', index: h.g.i, midi, beat: h.g.beat };
     return null;
+  }
+
+  /** Pedal down or up at `t` ms: when it comes up, notes it kept sounding may turn out too short. */
+  onPedal(down: boolean, t: number): LiveVerdict[] {
+    this.pedal = down;
+    if (down) return [];
+    const out: LiveVerdict[] = [];
+    for (const [midi, r] of this.ringing) if (t - r.on < r.g.min!) out.push({ kind: 'short', index: r.g.i, midi, beat: r.g.beat });
+    this.ringing.clear();
+    return out;
   }
 
   /** Compare with the player's own recent level (accented notes are expected to be louder). */

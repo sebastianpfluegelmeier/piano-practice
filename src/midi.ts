@@ -268,6 +268,11 @@ export class Midi {
     });
   }
 
+  /** Inject a pedal change (tests). */
+  injectPedal(down: boolean, t = performance.now()) {
+    for (const l of this.pedalListeners) l(down, t);
+  }
+
   /** Inject a note (on-screen keyboard taps). */
   inject(m: NoteMsg) {
     const now = performance.now();

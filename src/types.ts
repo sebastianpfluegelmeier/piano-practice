@@ -96,7 +96,11 @@ export interface PlayedNote {
   midi: number;
   vel: number;
   on: number; // ms, performance clock
-  off: number | null;
+  off: number | null; // key up
+  /** Key up but still sounding through the pedal. */
+  rings?: boolean;
+  /** When the pedal let the note go, if that was after the key came up. */
+  soundOff?: number;
 }
 
 export interface RunScores {

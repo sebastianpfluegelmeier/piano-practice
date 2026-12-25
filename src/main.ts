@@ -21,6 +21,7 @@ import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
 import { IdeasView } from './ideasView';
 import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, type Card, type FlashState, type RoundAnswer } from './flashcards';
+import { endRinging, releaseKey } from './pedal';
 import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
 import { PIECES, sectionsOf } from './pieces';
@@ -61,6 +62,8 @@ type Mode = 'idle' | 'listen' | 'try' | 'countin' | 'run' | 'result' | 'flash';
 let mode: Mode = 'idle';
 let raf = 0;
 let played: PlayedNote[] = [];
+/** Sustain pedal, followed all the time (it may be down before a run starts). */
+let pedalDown = false;
 let t0Perf = 0;
 let notesDuringRun = 0;
 let lastResult: ScoreOutput | null = null;
@@ -1191,7 +1194,7 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
   t0Perf = n === 1 ? audio.perfAt(t0) : audio.stablePerfAt(t0);
   startLagMonitor();
   played = [];
-  live = settings.liveFeedback ? new LiveJudge(ex) : null;
+  live = settings.liveFeedback ? new LiveJudge(ex, pedalDown) : null;
   liveRep = 0;
   liveRank.clear();
   clearExtraMarks();
@@ -1246,6 +1249,7 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
             for (const p of played) {
               p.on -= d;
               if (p.off !== null) p.off -= d;
+              if (p.soundOff !== undefined) p.soundOff -= d;
             }
           }
         }
@@ -1797,6 +1801,17 @@ function finishFlash(early: boolean) {
 
 // ---------------------------------------------------------------- MIDI input
 
+function onPedal(down: boolean, at: number) {
+  pedalDown = down;
+  if (mode !== 'run' && mode !== 'countin') return;
+  const t = at - t0Perf - settings.latencyMs;
+  if (!down) {
+    endRinging(played, t);
+    if (pendingRun) endRinging(pendingRun.played, at - pendingRun.t0Perf - settings.latencyMs);
+  }
+  if (live) showLive(live.onPedal(down, t));
+}
+
 function onNote(m: NoteMsg) {
   kb.press(m.midi, m.type === 'on');
   if (mode === 'try' && m.type === 'on') waitNote(m.midi);
@@ -1804,28 +1819,16 @@ function onNote(m: NoteMsg) {
   if (mode === 'run' || mode === 'countin') {
     if (m.type === 'on') notesDuringRun++;
     const t = m.t - t0Perf - settings.latencyMs;
+    if (m.type === 'on') {
+      endRinging(played, t, m.midi);
+      if (pendingRun) endRinging(pendingRun.played, m.t - pendingRun.t0Perf - settings.latencyMs, m.midi);
+    }
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
     if (m.type === 'on' && live) showLive([live.onNote(m.midi, mapVel(m.vel), t)]);
     else if (m.type === 'off') {
       if (live) showLive([live.onNoteOff(m.midi, t)]);
-      let found = false;
-      for (let i = played.length - 1; i >= 0; i--) {
-        if (played[i].midi === m.midi && played[i].off === null) {
-          played[i].off = t;
-          found = true;
-          break;
-        }
-      }
-      // A note held over from the previous run of a chain.
-      if (!found && pendingRun) {
-        const pr = pendingRun;
-        for (let i = pr.played.length - 1; i >= 0; i--) {
-          if (pr.played[i].midi === m.midi && pr.played[i].off === null) {
-            pr.played[i].off = m.t - pr.t0Perf - settings.latencyMs;
-            break;
-          }
-        }
-      }
+      // Else a note held over from the previous run of a chain.
+      if (!releaseKey(played, m.midi, t, pedalDown) && pendingRun) releaseKey(pendingRun.played, m.midi, m.t - pendingRun.t0Perf - settings.latencyMs, pedalDown);
     }
   }
   if (calib && m.type === 'on') calib.taps.push(m.t);
@@ -2754,6 +2757,7 @@ async function boot() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.onclick = () => goTab(b.dataset.view!);
   $('#midi-pill').onclick = () => showView('settings');
   midi.on(onNote);
+  midi.onPedal(onPedal);
   midi.onChange(() => {
     midiLabel();
     if (!$('#view-settings').hidden) renderSettings();
