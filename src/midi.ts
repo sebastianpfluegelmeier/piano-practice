@@ -174,6 +174,51 @@ export class Midi {
   resetClicks() {
     this.clicksReady = '';
   }
+
+  private sysexListeners = new Set<(bytes: Uint8Array, t: number) => void>();
+  sysex = false;
+
+  /**
+   * Ask for SysEx (only when the piano-metronome test needs it). Without permission the plain MIDI
+   * access stays as it is.
+   */
+  async enableSysex(): Promise<boolean> {
+    if (this.sysex) return true;
+    if (!('requestMIDIAccess' in navigator)) return false;
+    try {
+      const next = await navigator.requestMIDIAccess({ sysex: true });
+      if (this.access) {
+        this.access.onstatechange = null;
+        for (const i of this.inputs()) i.onmidimessage = null;
+      }
+      this.useAccess(next);
+      this.sysex = next.sysexEnabled !== false;
+      this.status = 'ready';
+      this.changed();
+    } catch {
+      this.sysex = false;
+    }
+    return this.sysex;
+  }
+
+  onSysex(fn: (bytes: Uint8Array, t: number) => void) {
+    this.sysexListeners.add(fn);
+    return () => void this.sysexListeners.delete(fn);
+  }
+
+  sendSysex(bytes: number[]) {
+    this.piano()?.send(bytes);
+  }
+
+  private useAccess(a: MIDIAccess) {
+    this.access = a;
+    a.onstatechange = () => {
+      this.bindInputs();
+      this.changed();
+    };
+    this.bindInputs();
+  }
+
   private changeListeners = new Set<() => void>();
   private qwertyOctave = 4;
   private qwertyDown = new Map<string, number>();
@@ -204,13 +249,9 @@ export class Midi {
       return;
     }
     try {
-      this.access = await navigator.requestMIDIAccess({ sysex: false });
+      const access = await navigator.requestMIDIAccess({ sysex: false });
       this.status = 'ready';
-      this.access.onstatechange = () => {
-        this.bindInputs();
-        this.changed();
-      };
-      this.bindInputs();
+      this.useAccess(access);
     } catch {
       this.status = 'denied';
     }
@@ -242,6 +283,11 @@ export class Midi {
   private handle(e: MIDIMessageEvent) {
     const d = e.data;
     if (!d || d.length < 3) return;
+    if (d[0] === 0xf0) {
+      const at = performance.now();
+      for (const l of this.sysexListeners) l(d, at);
+      return;
+    }
     const cmd = d[0] & 0xf0;
     const t = this.timing.time(e.timeStamp, performance.now());
     if (cmd === 0x90 && d[2] > 0) this.emit({ type: 'on', midi: d[1], vel: d[2], t });

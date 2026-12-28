@@ -20,7 +20,8 @@ import * as store from './storage';
 import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
 import { IdeasView } from './ideasView';
-import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, type Card, type FlashState, type RoundAnswer } from './flashcards';
+import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, DRILL_GAPS, type Card, type FlashState, type RoundAnswer } from './flashcards';
+import { PianoMetronome, startStats } from './pianometro';
 import { endRinging, releaseKey } from './pedal';
 import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
@@ -101,6 +102,7 @@ function goTab(v: string) {
 }
 
 function showView(v: string) {
+  if (v !== 'settings' && pianoMetro?.on) void pianoMetro.stop();
   if (v === 'practice' && lib.session.focus) v = 'exercises';
   currentTab = v;
   // The Exercises tab shows the practice screen once a type is chosen, else the list of types.
@@ -1685,7 +1687,7 @@ function flashNote(m: number) {
   }
   fc.locked = true;
   const ms = now() - fc.shownAt;
-  const added = flashAnswer(flash, card, ok, ms, rng);
+  const added = flashAnswer(flash, card, ok, ms);
   fc.answers.push({ card: card.id, ok, ms });
   fc.all.push({ card: card.id, ok, ms });
   if (added) fc.added.push(added.id);
@@ -1695,14 +1697,15 @@ function flashNote(m: number) {
   if (!ok) kb.flash(card.midi, 'good');
   if (!ok) {
     // Stop here: the right key is marked and has to be pressed before the next card.
-    feedback(`✗ You pressed ${midiName(m)}; this is ${cardName(card)}. Press it to go on.`, 'error');
+    feedback(`✗ You pressed ${midiName(m)}; this is ${cardName(card)}. Press it to go on: it will come back ${DRILL_GAPS.length} times.`, 'error');
     kb.setHints([card.midi]);
     fc.correcting = true;
     fc.locked = false;
     return;
   }
   // Right: straight on to the next card, no waiting.
-  feedback(`✓ ${(ms / 1000).toFixed(1)} s`, 'success');
+  const left = flash.stats[card.id]?.drill;
+  feedback(`✓ ${(ms / 1000).toFixed(1)} s${left ? ` · this one comes back ${left} more time${left === 1 ? '' : 's'}` : ''}`, 'success');
   if (fc.answers.length >= ROUND) recordRound();
   showCard(nextCard(flash, rng, card.id));
 }
@@ -2218,6 +2221,10 @@ function renderSettings() {
           <small>${metSel === 'browser' ? 'The piano can play the click through its own speakers or headphones.' : `${midi.piano() ? '' : '<b>No piano connected: the click plays on this device.</b> '}Latency is kept separately for the piano and for this device: calibrate once after switching.`}</small>
           ${metSel === 'browser' ? '' : clickCheckHtml()}
         </div>
+        <div class="field"><span>The piano's own metronome (test)</span>
+          <div class="row">${[80, 120].map((b) => `<button class="quiet-button" type="button" data-pm="${b}">${b} BPM</button>`).join('')}<button class="quiet-button" type="button" data-pm="0">Stop</button><button class="quiet-button" type="button" data-pm="mic">Measure start</button></div>
+          <small id="pm-msg">Switches on the metronome built into the FP-10. Your MIDI browser may ask for permission to control the piano. If it clicks, <b>Measure start</b> listens with the microphone (piano speakers on, about 25 s) to how evenly it starts. Not used in exercises yet.</small>
+        </div>
         <label class="field"><span>Metronome volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}"></label>
         <div class="field"><span>Latency compensation</span>
           <div class="row"><input id="s-lat" type="number" step="1" min="-200" max="300" value="${settings.latencyMs}" style="width:7rem"> <span>ms</span>
@@ -2392,6 +2399,7 @@ function renderSettings() {
   };
   bindUsersPanel();
   $('#s-calib').onclick = calibrate;
+  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-pm]')) b.onclick = () => void (b.dataset.pm === 'mic' ? measurePianoMetro() : runPianoMetro(Number(b.dataset.pm)));
   $('#s-miccal').onclick = () => void micCalibrate();
   $('#s-dyncal').onclick = () => void dynCalibrate();
   const dr = document.getElementById('s-dynreset');
@@ -2610,6 +2618,147 @@ async function micCalibrate() {
   } catch (e) {
     done();
     say(`Calibration failed: ${e instanceof Error ? e.message : String(e)}. Try again or use Tap calibration.`);
+  }
+}
+
+// ---------------------------------------------------------------- the piano's own metronome (test)
+
+let pianoMetro: PianoMetronome | null = null;
+let pmBusy = false;
+
+/** SysEx permission and hello to the piano. Null (with a message) when that is not possible. */
+async function connectPianoMetro(say: (h: string) => void): Promise<PianoMetronome | null> {
+  if (!midi.piano()) {
+    say('No piano connected (no MIDI output found).');
+    return null;
+  }
+  if (!midi.sysex) {
+    say('Asking the MIDI browser for permission (SysEx)…');
+    if (!(await midi.enableSysex())) {
+      say('<b>Not possible here:</b> the MIDI browser did not allow SysEx messages. Check its MIDI permission for this site, then try again. Everything else keeps working.');
+      return null;
+    }
+  }
+  if (!pianoMetro) pianoMetro = new PianoMetronome({ send: (b) => midi.sendSysex(b), listen: (fn) => midi.onSysex(fn) });
+  say('Asking the piano…');
+  await pianoMetro.connect();
+  // Left Settings meanwhile: do not start something that can no longer be stopped there.
+  return currentTab === 'settings' ? pianoMetro : null;
+}
+
+/** Start at a tempo (or change it while running); 0 stops. */
+async function runPianoMetro(bpm: number) {
+  if (pmBusy || micBusy) return;
+  const say = (h: string) => {
+    const m = document.getElementById('pm-msg');
+    if (m) m.innerHTML = h;
+  };
+  pmBusy = true;
+  try {
+    stopAll();
+    if (!bpm && !pianoMetro) return say('It is not running.');
+    const pm = await connectPianoMetro(say);
+    if (!pm) return;
+    if (!bpm) {
+      await pm.stop();
+      return say(pm.answers ? 'Stopped. The piano has its own tempo and beat back.' : 'Stop sent.');
+    }
+    await pm.setTempo(bpm);
+    await pm.setBeat(4);
+    if (currentTab !== 'settings') return;
+    pm.switch(true);
+    const answered = pm.answers ? `The piano answers${pm.roundTrip ? ` (${Math.round(pm.roundTrip)} ms round trip)` : ''}.` : 'The piano did not answer, but the messages were sent.';
+    say(`${answered} <b>You should hear its metronome at ${bpm} BPM, 4/4.</b> Tap the other tempo to change it while it runs, or Stop.`);
+  } catch (e) {
+    say(`<b>Sending failed:</b> ${esc(e instanceof Error ? e.message : String(e))}`);
+  } finally {
+    pmBusy = false;
+  }
+}
+
+/** Start the piano's metronome 8 times and listen how long after the message the first click comes. */
+async function measurePianoMetro() {
+  if (pmBusy || micBusy) return;
+  const say = (h: string) => {
+    const m = document.getElementById('pm-msg');
+    if (m) m.innerHTML = h;
+  };
+  pmBusy = true;
+  micBusy = true;
+  const rec = new MicRecorder();
+  let sampler = 0;
+  let pm: PianoMetronome | null = null;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  try {
+    stopAll();
+    pm = await connectPianoMetro(say);
+    if (!pm) return;
+    const ctx = await audio.ready();
+    audio.setRecording(true);
+    try {
+      await rec.start(ctx);
+    } catch {
+      return say('No microphone access: allow it for this site and try again.');
+    }
+    const offs: number[] = [];
+    sampler = window.setInterval(() => offs.push(audio.perfAt(ctx.currentTime) - ctx.currentTime * 1000), 50);
+    const beatMs = 500;
+    pm.switch(false);
+    await pm.setTempo(60000 / beatMs);
+    await pm.setBeat(4);
+    await sleep(900);
+    rec.clear();
+    await sleep(300);
+    const RUNS = 8;
+    const sent: { at: number; report: number | null }[] = [];
+    for (let i = 0; i < RUNS && currentTab === 'settings'; i++) {
+      say(`Stay quiet. Start ${i + 1} of ${RUNS}…`);
+      const at = pm.switch(true);
+      await sleep(beatMs * 3.4);
+      if (at !== null) sent.push({ at, report: pm.onReportedAt });
+      pm.switch(false);
+      // Not a multiple of the beat, so a metronome that keeps counting silently would show up.
+      await sleep(650 + 90 * (i % 5));
+    }
+    const off = [...offs].sort((a, b) => a - b)[offs.length >> 1] ?? 0;
+    const r = rec.take((t) => t * 1000);
+    const heard = sent.flatMap((s) => {
+      const o = findOnset(r, s.at - off, 0, beatMs - 40);
+      return o ? [{ delay: o.perf - (s.at - off), fromReport: s.report === null ? null : o.perf - (s.report - off), t: o.perf }] : [];
+    });
+    const st = startStats(heard.map((h) => h.delay));
+    if (!st) return say(`The microphone heard the first click only ${heard.length} of ${RUNS} times. If you heard the metronome, turn up the piano (and unplug headphones) and measure again.`);
+    // The tempo itself: first to fourth click of each start.
+    const beats = heard.flatMap((h) => {
+      const o = findOnset(r, h.t + 3 * beatMs, 60, 120);
+      return o ? [(o.perf - h.t) / 3] : [];
+    });
+    const rep = heard.map((h) => h.fromReport).filter((x): x is number => x !== null);
+    const rs = startStats(rep);
+    const verdict = {
+      good: '<b>Very even:</b> good enough for scored exercises.',
+      fair: '<b>Usable, not perfect:</b> timing scores could shift a little from run to run.',
+      poor: '<b>Too uneven for timing scores,</b> but fine for recording ideas.',
+    }[st.verdict];
+    say(
+      `${verdict}<br>First click ${Math.round(st.delay)} ms after the message (includes the microphone's delay), earliest to latest ${Math.round(st.range)} ms apart, ${st.n} of ${RUNS} starts heard.` +
+        (beats.length ? ` Beat: ${(beats.reduce((a, b) => a + b, 0) / beats.length).toFixed(1)} ms (should be ${beatMs}).` : '') +
+        (rs ? ` Counted from the piano's confirmation: ${Math.round(rs.range)} ms apart.` : ' The piano sends no confirmation when it starts.') +
+        '<br>Send me these numbers.',
+    );
+  } catch (e) {
+    say(`Measuring failed: ${esc(e instanceof Error ? e.message : String(e))}`);
+  } finally {
+    clearInterval(sampler);
+    rec.stop();
+    audio.setRecording(false);
+    try {
+      await pm?.stop();
+    } catch {
+      /* piano gone */
+    }
+    micBusy = false;
+    pmBusy = false;
   }
 }
 

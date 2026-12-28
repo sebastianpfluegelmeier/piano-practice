@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { CARDS, emptyFlash, nextCard, answer, roundScore, activeCards, ledgerLines } from '../src/flashcards';
+import { CARDS, emptyFlash, nextCard, answer, roundScore, activeCards, ledgerLines, DRILL_GAPS } from '../src/flashcards';
 import { makeRng } from '../src/rng';
 
 it('the cards start with the landmarks and reach all 88 keys', () => {
@@ -19,26 +19,26 @@ it('a new note joins only when every note is known; a mistake comes back soon', 
   let prev: string | undefined;
   // One wrong answer: the card is due again within three turns.
   const first = nextCard(s, rng);
-  answer(s, first, false, 2000, rng);
+  answer(s, first, false, 2000);
   let back = false;
   for (let i = 0; i < 3; i++) {
     const c = nextCard(s, rng, prev);
     if (c.id === first.id) back = true;
-    answer(s, c, true, 1000, rng);
+    answer(s, c, true, 1000);
     prev = c.id;
   }
   expect(back).toBe(true);
   // Slow answers never unlock anything.
   for (let i = 0; i < 40; i++) {
     const c = nextCard(s, rng, prev);
-    expect(answer(s, c, true, 3500, rng)).toBeNull();
+    expect(answer(s, c, true, 3500)).toBeNull();
     prev = c.id;
   }
   expect(activeCards(s).length).toBe(4);
   let added = null;
   for (let i = 0; i < 60 && !added; i++) {
     const c = nextCard(s, rng, prev);
-    added = answer(s, c, true, 1200, rng);
+    added = answer(s, c, true, 1200);
     prev = c.id;
   }
   expect(added?.id).toBe('t:C5');
@@ -65,7 +65,7 @@ it('notes you get wrong come up much more often than notes you keep getting righ
     const c = nextCard(s, rng, prev);
     // The two hard notes are wrong a third of the time; everything else is always right and quick.
     const ok = hard.has(c.id) ? rng() > 0.33 : true;
-    answer(s, c, ok, 1000, rng);
+    answer(s, c, ok, 1000);
     s.fresh = undefined;
     s.unlocked = 12; // keep the set fixed for the comparison
     if (i > 300) count[c.id] = (count[c.id] ?? 0) + 1;
@@ -75,4 +75,54 @@ it('notes you get wrong come up much more often than notes you keep getting righ
   const avgEasy = easy.reduce((a, b) => a + b, 0) / easy.length;
   for (const h of hard) expect(count[h]).toBeGreaterThan(4 * avgEasy);
   expect(Math.min(...easy)).toBeGreaterThan(0); // known notes still come back now and then
+});
+
+it('after a mistake the note is drilled: back four times with growing gaps, over again on another mistake', () => {
+  const s = emptyFlash();
+  s.unlocked = 12;
+  const rng = makeRng(5);
+  for (const c of activeCards(s)) for (let i = 0; i < 6; i++) answer(s, c, true, 1000);
+  s.fresh = undefined;
+  s.unlocked = 12;
+  const bad = activeCards(s)[6];
+  const run = (n: number, wrongAt: number[] = []) => {
+    const at: number[] = [];
+    let prev = bad.id;
+    for (let i = 1; i <= n; i++) {
+      const c = nextCard(s, rng, prev);
+      if (c.id === bad.id) at.push(i);
+      const added = answer(s, c, !(c.id === bad.id && wrongAt.includes(at.length)), 1000);
+      if (s.stats[bad.id].drill) expect(added).toBeNull(); // no new note joins during the drill
+      prev = c.id;
+      if (!s.stats[bad.id].drill) break;
+    }
+    return at;
+  };
+  answer(s, bad, false, 1000);
+  expect(run(40)).toEqual([2, 4, 7, 12]);
+  s.fresh = undefined;
+  s.unlocked = 12;
+  expect(DRILL_GAPS.length).toBe(4);
+  answer(s, bad, false, 1000);
+  expect(run(60, [2])).toEqual([2, 4, 6, 8, 11, 16]); // wrong at its 2nd repeat: starts over
+});
+
+it('two notes missed at the same time are both drilled', () => {
+  const s = emptyFlash();
+  s.unlocked = 12;
+  const rng = makeRng(9);
+  const [a, b] = [activeCards(s)[3], activeCards(s)[8]];
+  answer(s, a, false, 1000);
+  answer(s, b, false, 1000);
+  const seen: Record<string, number> = {};
+  let prev = b.id;
+  for (let i = 0; i < 16; i++) {
+    const c = nextCard(s, rng, prev);
+    expect(c.id).not.toBe(prev);
+    seen[c.id] = (seen[c.id] ?? 0) + 1;
+    answer(s, c, true, 1000);
+    prev = c.id;
+  }
+  expect(seen[a.id]).toBeGreaterThanOrEqual(4);
+  expect(seen[b.id]).toBeGreaterThanOrEqual(4);
 });

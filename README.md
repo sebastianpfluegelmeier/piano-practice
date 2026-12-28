@@ -33,7 +33,7 @@ Each run repeats short patterns back to back (up to 4×, about 30 seconds per ru
 
 ## Guide
 
-**Note flashcards** (Reading): one written note at a time, no metronome; press its key and the next appears. The set starts with middle C in both clefs, treble G and bass F, and grows one note at a time (only once every note is answered right three times in a row within 3 s), outwards to all 88 keys with ledger lines and sharp/flat spellings. Accuracy is 90 % of the score, speed up to 10 %.
+**Note flashcards** (Reading): one written note at a time, no metronome; press its key and the next appears. The set starts with middle C in both clefs, treble G and bass F, and grows one note at a time (only once every note is answered right three times in a row within 3 s), outwards to all 88 keys with ledger lines and sharp/flat spellings. A missed note is drilled: it comes back four times over the next 12 cards with growing gaps (another mistake starts over). Accuracy is 90 % of the score, speed up to 10 %.
 
 **Ideas:** record from the piano to a metronome (tempo, 4/4·3/4·2/4, optional count-in bar). The notes are written down while you play: auto-quantized per beat (eighths, sixteenths or triplets, whichever fits), key detected, split into the two hands, ties over bar lines; pickups in the count-in bar are kept. Ideas are kept in a list per player, played back as played (with the pedal) or as written with the notes lighting up, re-quantized, renamed, exported as a MIDI file.
 
@@ -83,6 +83,8 @@ A new player picks where to start. These are starting points on one path, not se
 - **Challenge** (Settings → Practice, per player): Relaxed (the original pace: target +0.3 above the level, a stage per 2 masteries, a new type per 3), **Challenging** (default: +0.7, a stage per mastery, a type per 2, levels move 1.4× faster) or Tough (+1.1, 1.5 stages per mastery, a type per mastery, 1.8×).
 
 ## Timing and latency
+
+- **The piano's own metronome (test)** (Settings → Piano): starts, stops and sets the FP-10's built-in metronome with the undocumented SysEx messages of Roland's app, and measures with the microphone how evenly it starts. Not used in exercises yet; see `src/pianometro.ts`.
 
 - **Metronome on the piano** (Settings → Metronome sound): clicks go to the piano's GM2 drum part (channel 10: wood blocks, click and bell, or side stick), each sent 60 ms ahead with its exact time so Stop works at once. If nothing sounds, Settings offers three other ways to send it (without timestamps, GM2 woodblock tone, high piano note). Without a piano they play on the device. Latency is stored separately for piano and device. Playback goes to channel 4 on Roland pianos, which is the tone selected on the FP-10.
 

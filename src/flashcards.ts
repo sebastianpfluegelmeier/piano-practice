@@ -29,6 +29,8 @@ export interface CardStat {
   last?: number; // turn it was last shown
   /** Right answers in a row, each within KNOWN_MS (any mistake or slow answer resets it). */
   streak?: number;
+  /** Repeats still to come after a mistake (see DRILL_GAPS). */
+  drill?: number;
 }
 
 export interface FlashState {
@@ -46,6 +48,12 @@ const HISTORY = 5;
 export const KNOWN_STREAK = 3;
 /** … each within this time (ms). */
 export const KNOWN_MS = 3000;
+
+/**
+ * After a mistake the note is drilled: it comes back this many cards later, then again with growing
+ * gaps, once per entry. Another mistake starts the drill over.
+ */
+export const DRILL_GAPS = [2, 2, 3, 5];
 
 // ---------------------------------------------------------------- the order of the notes
 
@@ -126,7 +134,7 @@ export function known(st: CardStat | undefined): boolean {
 
 // ---------------------------------------------------------------- picking and answering
 
-/** The next card: one that is due after a mistake, else the weakest ones more often; never the same twice in a row. */
+/** The next card: one being drilled after a mistake that is due, else the weakest ones more often; never the same twice in a row. */
 export function nextCard(s: FlashState, rng: Rng, prev?: string): Card {
   const active = activeCards(s);
   if (s.fresh) {
@@ -135,14 +143,19 @@ export function nextCard(s: FlashState, rng: Rng, prev?: string): Card {
   }
   const pool = active.length > 1 ? active.filter((c) => c.id !== prev) : active;
   const due = pool.filter((c) => s.stats[c.id]?.due !== undefined && s.stats[c.id].due! <= s.turn);
-  if (due.length) return due[0];
-  const weights = pool.map((c) => cardWeight(s, s.stats[c.id]));
+  // The longest overdue first, when several notes are being drilled.
+  if (due.length) return due.reduce((a, b) => (s.stats[b.id].due! < s.stats[a.id].due! ? b : a));
+  // Drilled notes wait for their turn; when nothing else is left, the one due next comes early.
+  const waiting = pool.filter((c) => s.stats[c.id]?.due !== undefined);
+  if (waiting.length === pool.length) return waiting.reduce((a, b) => (s.stats[b.id].due! < s.stats[a.id].due! ? b : a));
+  const free = pool.filter((c) => !waiting.includes(c));
+  const weights = free.map((c) => cardWeight(s, s.stats[c.id]));
   let r = rng() * weights.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < pool.length; i++) {
+  for (let i = 0; i < free.length; i++) {
     r -= weights[i];
-    if (r <= 0) return pool[i];
+    if (r <= 0) return free[i];
   }
-  return pool[pool.length - 1];
+  return free[free.length - 1];
 }
 
 /**
@@ -163,7 +176,7 @@ export function cardWeight(s: FlashState, st: CardStat | undefined): number {
 }
 
 /** Record an answer. Returns the newly added card, if the set grew. */
-export function answer(s: FlashState, card: Card, ok: boolean, ms: number, rng: Rng): Card | null {
+export function answer(s: FlashState, card: Card, ok: boolean, ms: number): Card | null {
   s.turn++;
   const st = (s.stats[card.id] ??= { history: [], seen: 0, wrong: 0 });
   st.seen++;
@@ -171,10 +184,17 @@ export function answer(s: FlashState, card: Card, ok: boolean, ms: number, rng: 
   if (!ok) st.wrong++;
   st.streak = ok && ms <= KNOWN_MS ? (st.streak ?? 0) + 1 : 0;
   st.history = [...st.history, { ok, ms: Math.round(ms) }].slice(-HISTORY);
-  // A mistake brings the note back soon: two or three cards later.
-  st.due = ok ? undefined : s.turn + 2 + Math.floor(rng() * 2);
+  // A mistake starts a drill; each right repeat counts it down. The other notes in between make you
+  // recall it instead of just pressing the same key again.
+  if (!ok) st.drill = DRILL_GAPS.length;
+  else if (st.drill) {
+    st.drill--;
+    // Repeats this close together do not prove it is known: it stays frequent for a while.
+    if (!st.drill) st.streak = Math.min(st.streak, 1);
+  }
+  st.due = st.drill ? s.turn + DRILL_GAPS[DRILL_GAPS.length - st.drill] - 1 : undefined;
   if (s.fresh === card.id) s.fresh = undefined;
-  if (s.unlocked < CARDS.length && activeCards(s).every((c) => known(s.stats[c.id]))) {
+  if (s.unlocked < CARDS.length && activeCards(s).every((c) => known(s.stats[c.id]) && !s.stats[c.id].drill)) {
     const added = CARDS[s.unlocked];
     s.unlocked++;
     s.fresh = added.id;
