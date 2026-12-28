@@ -21,7 +21,7 @@ export class Audio {
     if (this.clickGain) this.clickGain.gain.value = v;
   }
   /** The piano's own metronome, for regular beats; `play` returns false for what it cannot do. */
-  beatOut: { play(t0: number, beatSec: number, from: number, to: number, bpb: number): boolean; stop(): void; timeOf(ctxTime: number): number | null; readonly playing: boolean } | null = null;
+  beatOut: { play(t0: number, beatSec: number, from: number, to: number, bpb: number, ticks?: (beat: number) => number): boolean; stop(): void; timeOf(ctxTime: number): number | null; readonly playing: boolean } | null = null;
 
   /** Like stablePerfAt, but by the piano's own beat while that is clicking; null when it is not. */
   pianoTimeOf(ctxTime: number): number | null {
@@ -215,7 +215,7 @@ export class Audio {
    * (triplets), 1 none. Used at slow tempos, where the wait between clicks is long.
    */
   clicks(t0: number, beatSec: number, from: number, to: number, beatsPerBar: number, ticks?: (beat: number) => number) {
-    if (this.volume > 0 && this.beatOut?.play(t0, beatSec, from, to, beatsPerBar)) return;
+    if (this.volume > 0 && this.beatOut?.play(t0, beatSec, from, to, beatsPerBar, ticks)) return;
     for (let b = from; b < to; b++) {
       this.click(t0 + b * beatSec, ((b % beatsPerBar) + beatsPerBar) % beatsPerBar === 0);
       const n = b + 1 < to && ticks ? ticks(b) : 1;

@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { ADDR, dt1, rq1, parseReply, valueAt, PianoMetronome, PianoBeat, START_LEAD_MS, spin } from '../src/pianometro';
+import { ADDR, dt1, rq1, parseReply, valueAt, PianoMetronome, PianoBeat, START_LEAD_MS, spin, clickLevel } from '../src/pianometro';
 
 const hex = (b: number[]) => b.map((x) => x.toString(16).padStart(2, '0')).join(' ').toUpperCase();
 
@@ -21,7 +21,7 @@ it('reads replies, also from a block; rejects a bad checksum', () => {
 
 /** A piano: switches, and clicks from the moment it is switched on. */
 function fakePiano(o: { on?: boolean; shift?: number; showsBeat?: boolean; mute?: boolean; allowed?: boolean; slowKeys?: boolean } = {}) {
-  const P = { on: !!o.on, tempo: 108, beat: 0, volume: 4, starts: [] as { t: number; tempo: number; beat: number }[], tempos: [] as { t: number; bpm: number }[], stops: [] as number[], written: new Set<string>(), sent: 0 };
+  const P = { on: !!o.on, tempo: 108, beat: 0, volume: 4, starts: [] as { t: number; tempo: number; beat: number }[], tempos: [] as { t: number; bpm: number }[], stops: [] as number[], levels: [] as { t: number; v: number }[], written: new Set<string>(), sent: 0 };
   let reply: (b: number[], t: number) => void = () => {};
   const back = (addr: readonly number[], d: number[]) => !o.mute && setTimeout(() => reply(dt1(addr, d), performance.now()), 40);
   let pressed = -1e9;
@@ -51,7 +51,10 @@ function fakePiano(o: { on?: boolean; shift?: number; showsBeat?: boolean; mute?
         if (P.on) P.tempos.push({ t: performance.now(), bpm: P.tempo });
       }
       else if (a === ADDR.beat.join()) P.beat = b[12];
-      else if (a === ADDR.volume.join()) P.volume = b[12];
+      else if (a === ADDR.volume.join()) {
+        P.volume = b[12];
+        P.levels.push({ t: performance.now(), v: b[12] });
+      }
     },
   });
   const beat = new PianoBeat(metro, () => performance.now() / 1000);
@@ -232,4 +235,57 @@ it('a toggle that went the wrong way is repeated and the time follows', async ()
   expect(beat.timeOf(t0)).toEqual(near(P.starts[P.starts.length - 1].t + START_LEAD_MS));
   await wait(10000);
   expect(P.on).toBe(false);
+});
+
+/** Volume in force when each click sounds (it takes START_LEAD_MS, like the start). */
+function heard(P: Awaited<ReturnType<typeof prepared>>['P'], first: number, gap: number, n: number) {
+  return Array.from({ length: n }, (_, k) => P.levels.filter((l) => l.t + START_LEAD_MS < first + k * gap - 20).pop()!.v);
+}
+
+it('soft clicks between the beats: double tempo in 2/4, volume changed well before each click', async () => {
+  const { P, metro, beat, t } = await prepared();
+  metro.setVolume(1);
+  const t0 = t + 0.35;
+  expect(beat.play(t0 + 3, 1, -3, 6, 3, () => 2)).toBe(true);
+  await wait(12000);
+  expect(P.starts.map((s) => [s.tempo, s.beat])).toEqual([[120, 1]]);
+  expect(heard(P, t0 * 1000, 500, 17)).toEqual([10, 4, 8, 4, 8, 4, 10, 4, 8, 4, 8, 4, 10, 4, 8, 4, 8]);
+  // Off before the click after the last beat, and back to the full volume.
+  expect(P.stops[P.stops.length - 1]).toEqual(near((t0 + 8.25) * 1000));
+  expect(P.volume).toBe(10);
+});
+
+it('triplets in 3/4; mixed subdivisions only have the beats', async () => {
+  const a = await prepared();
+  a.beat.play(a.t + 0.35, 1, 0, 8, 4, () => 3);
+  await wait(9000);
+  expect(a.P.starts.map((s) => [s.tempo, s.beat])).toEqual([[180, 2]]);
+  expect(heard(a.P, (a.t + 0.35) * 1000, 1000 / 3, 6)).toEqual([5, 2, 2, 4, 2, 2]);
+  const b = await prepared();
+  b.beat.play(b.t + 0.35, 1, 0, 8, 4, (x) => (x === 5 ? 3 : 2));
+  await wait(9000);
+  expect(b.P.starts.map((s) => [s.tempo, s.beat])).toEqual([[60, 3]]);
+  expect(b.P.levels.length).toBe(1);
+});
+
+it('the next run at a new tempo keeps its soft clicks, also above the limit', async () => {
+  const { P, beat, t } = await prepared();
+  const t0 = t + 0.35;
+  const B = 60 / 72;
+  beat.play(t0, B, 0, 8, 4, () => 2);
+  await wait(5000);
+  expect(beat.play(t0 + 8 * B, 60 / 80, 0, 8, 4)).toBe(true);
+  await wait(3500);
+  expect(P.tempos.map((x) => x.bpm)).toEqual([160]);
+  expect(P.starts.length).toBe(1);
+  expect(heard(P, (t0 + 8 * B) * 1000, 375, 3)).toEqual([5, 2, 4]);
+  await wait(6000);
+  expect(P.on).toBe(false);
+});
+
+it('volume steps: softer in between wherever the piano has a softer step', () => {
+  for (let l = 2; l <= 10; l++) {
+    expect(clickLevel(l, 'sub')).toBeLessThan(l);
+    if (l > 2) expect(clickLevel(l, 'sub')).toBeLessThan(clickLevel(l, 'beat'));
+  }
 });

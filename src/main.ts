@@ -2335,7 +2335,7 @@ function renderSettings() {
             metSel === 'browser'
               ? 'The piano can play the click through its own speakers or headphones.'
               : metSel === 'own'
-                ? 'The metronome built into the FP-10, started by the app (your MIDI browser may ask for permission). It clicks on the beats only; eighth-note meters (3/8, 5/8, 6/8 …) use the high note.'
+                ? 'The metronome built into the FP-10, started by the app (your MIDI browser may ask for permission). The soft clicks between the beats (up to 75 BPM) are made by turning its volume down and up; eighth-note meters (3/8, 5/8, 6/8 …) use the high note.'
                 : 'A very high note in the tone selected on the piano.'
           }</small>
           <small id="met-lat">${metLatencyNote()}</small>

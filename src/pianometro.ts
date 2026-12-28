@@ -69,6 +69,14 @@ const now = () => performance.now();
  */
 export const BEAT_SHIFTS = [-1, 0, 1] as const;
 
+/** First beat of a bar, another beat, or a click in between. */
+export type ClickPart = 'bar' | 'beat' | 'sub';
+/** Volume step (1–10) for a click when the metronome is set to `level`. */
+export function clickLevel(level: number, part: ClickPart): number {
+  const beat = Math.max(1, Math.round(level * 0.8));
+  return part === 'bar' ? level : part === 'beat' ? beat : Math.max(1, Math.min(beat - 1, Math.round(level * 0.4)));
+}
+
 /** Reports this soon after a toggle may still describe the state before it. */
 const SETTLE_MS = 600;
 /** A toggle is a key press for the piano: the next one, or a question about the result, has to wait. */
@@ -87,6 +95,8 @@ export class PianoMetronome {
   onCorrected: ((on: boolean, t: number) => void) | null = null;
   /** Volume 1–10, set in the app. */
   private level = 5;
+  private part: ClickPart = 'bar';
+  private sentLevel = 0;
   /** What happened lately, for the diagnostics in Settings. */
   readonly log: string[] = [];
   private lastToggle = -1e9;
@@ -142,9 +152,21 @@ export class PianoMetronome {
   /** Volume 0..1 as in the app (the piano has ten steps); heard at once while it plays. */
   setVolume(v: number) {
     const level = Math.max(1, Math.min(10, Math.round(v * 10)));
-    if (level === this.level) return;
     this.level = level;
-    if (this.ready && this.port.available()) this.port.send(dt1(ADDR.volume, [level]));
+    if (this.ready && this.port.available()) this.sendLevel();
+  }
+
+  /** How loud the next click is: the piano has one volume, so it is changed between the clicks. */
+  setPart(part: ClickPart) {
+    this.part = part;
+    if (this.ready) this.sendLevel();
+  }
+
+  private sendLevel() {
+    const level = clickLevel(this.level, this.part);
+    if (level === this.sentLevel) return;
+    this.sentLevel = level;
+    this.port.send(dt1(ADDR.volume, [level]));
   }
 
   /** Before a run: take control and make sure it is off, set the volume. False: not usable. */
@@ -176,7 +198,9 @@ export class PianoMetronome {
       await sleep(PRESS_MS);
     }
     if (!this.probed) await this.probeBeats();
-    this.port.send(dt1(ADDR.volume, [this.level]));
+    this.part = 'bar';
+    this.sentLevel = 0;
+    this.sendLevel();
     return (this.ready = true);
   }
 
@@ -249,6 +273,8 @@ interface Segment {
   end: number;
   beatSec: number;
   bpb: number;
+  /** Clicks per beat: 1, or 2 or 3 with soft ones in between. */
+  per: number;
   /** performance.now() time the first click is due, from when the start was really sent; null = not yet. */
   first: number | null;
   done: boolean;
@@ -260,6 +286,10 @@ interface Segment {
  * Drives the piano's metronome from the app's schedule. It keeps the beat itself, so it is started
  * once: a run that follows another just goes on, and a new tempo is set on its first beat while the
  * metronome runs (stopping and starting it in between would be two key presses within a beat).
+ *
+ * Soft clicks between the beats: the metronome runs two or three times as fast in 2/4 or 3/4, so
+ * that its accent falls on every beat, and its volume is turned down for the clicks in between
+ * (and a little for beats that do not start a bar).
  *
  * The time is taken from the moment a message was really sent, never from the audio clock, which
  * can jump by many ms on an iPad.
@@ -288,8 +318,11 @@ export class PianoBeat {
     return !this.stopped && this.segs.some((s) => !s.done);
   }
 
-  /** Clicks on beats [from, to), beat 0 at audio time t0, first beat of each bar accented. */
-  play(t0: number, beatSec: number, from: number, to: number, bpb: number): boolean {
+  /**
+   * Clicks on beats [from, to), beat 0 at audio time t0, first beat of each bar accented. `ticks(b)`:
+   * parts of beat b (see Audio.clicks); only when it is the same for all beats.
+   */
+  play(t0: number, beatSec: number, from: number, to: number, bpb: number, ticks?: (beat: number) => number): boolean {
     if (!this.can(beatSec, bpb)) return false;
     if (to <= from) return true;
     if (this.stopped) {
@@ -311,29 +344,53 @@ export class PianoBeat {
       }
     }
     if (inBar) return false; // it always begins with an accent
-    const seg: Segment = { start, end, beatSec, bpb, first: null, done: false, joined: live };
+    let per = 1;
+    if (ticks && isFinite(to)) {
+      per = ticks(from);
+      for (let b = from; b < to; b++) if (ticks(b) !== per) per = 1;
+    }
+    // The pattern cannot change while it runs, only the tempo.
+    if (live) per = prev.per;
+    if (!this.can(beatSec / per, bpb)) return false;
+    const seg: Segment = { start, end, beatSec, bpb, per, first: null, done: false, joined: live };
     this.segs.push(seg);
     if (live) {
       const beat = this.timeOf(start) ?? now() + (start - this.ctxNow()) * 1000;
       this.onTime(beat - START_LEAD_MS, (late) => {
-        this.metro.setTempo(Math.round(60 / beatSec));
+        this.metro.setTempo(Math.round(60 / beatSec) * per);
         this.metro.note(`${Math.round(60 / prev.beatSec)} → ${Math.round(60 / beatSec)} BPM while running`);
         // Sent late: that much of the first beat still had the old tempo.
         seg.first = (prev.first ?? beat) + (prev.end - prev.start) * 1000 + late * (1 - beatSec / prev.beatSec);
         prev.done = true;
         this.armStop(seg);
+        this.levels(seg, 1);
       });
       return true;
     }
-    this.metro.setTempo(Math.round(60 / beatSec));
-    this.metro.setBeat(bpb);
+    this.metro.setTempo(Math.round(60 / beatSec) * per);
+    this.metro.setBeat(per > 1 ? per : bpb);
+    this.metro.setPart('bar');
     this.onTime(now() + (start - this.ctxNow()) * 1000 - START_LEAD_MS, () => {
       const t = now();
       if (!this.muted) this.metro.toggle(true);
       seg.first = t + START_LEAD_MS;
       this.armStop(seg);
+      this.levels(seg, 1);
     });
     return true;
+  }
+
+  /** Set the volume for click `k` of a stretch halfway between the one before and it, then the next. */
+  private levels(seg: Segment, k: number) {
+    if (seg.per === 1) return;
+    const gap = seg.beatSec / seg.per;
+    this.at(seg.first! + (k - 0.5) * gap * 1000 - START_LEAD_MS, () => {
+      const over = k * gap > seg.end - seg.start - gap / 2;
+      if (over && !this.segs[this.segs.indexOf(seg) + 1]?.joined) return;
+      // (At the end of a stretch: the first beat of the one that follows.)
+      this.metro.setPart(k % seg.per ? 'sub' : (k / seg.per) % seg.bpb ? 'beat' : 'bar');
+      if (!over) this.levels(seg, k + 1);
+    });
   }
 
   /** Is this time inside something it plays (or will play)? */
@@ -347,15 +404,16 @@ export class PianoBeat {
     this.metro.note(`all notes ${Math.abs(Math.round(ms))} ms ${ms > 0 ? 'late' : 'early'}: run moved`);
   }
 
-  /** Off half a beat after the last click; `end` may have moved on by then. */
+  /** Off half a click after the last beat; `end` may have moved on by then. */
   private armStop(seg: Segment) {
     if (!isFinite(seg.end)) return;
     const planned = seg.end;
-    this.at(seg.first! + (planned - seg.start - seg.beatSec / 2) * 1000, () => {
+    this.at(seg.first! + (planned - seg.start - seg.beatSec * (1 - 0.5 / seg.per)) * 1000, () => {
       if (seg.end !== planned) return this.armStop(seg);
       const next = this.segs[this.segs.indexOf(seg) + 1];
       if (next?.joined) return; // goes on
       this.metro.toggle(false);
+      this.metro.setPart('bar');
       seg.done = true;
     });
   }
@@ -414,6 +472,7 @@ export class PianoBeat {
     this.stopped = true;
     try {
       this.metro.toggle(false);
+      this.metro.setPart('bar');
     } catch {
       this.metro.ready = false; // piano gone
     }
