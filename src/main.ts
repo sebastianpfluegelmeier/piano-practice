@@ -8,7 +8,7 @@ import { renderScore, scoreLayout, loadNotationFonts, type Rendered } from './no
 import { guideHtml } from './guides';
 import { FAMILIES, familyById, autoReps, withRepeats, buildExercise } from './engine';
 import type { Family } from './families/common';
-import { scoreRun, MISTAKE_WEIGHT, type ScoreOutput } from './scoring';
+import { scoreRun, exerciseTolerance, MISTAKE_WEIGHT, type ScoreOutput } from './scoring';
 import { noteRun, applyOutcome, ratingOf, emptySkill, type SkillState } from './skill';
 import {
   type Library, type Item, type Step, available, emptyLibrary, ensureBlock, currentItem, exerciseOf, applyRun, skipItem, advance,
@@ -22,7 +22,9 @@ import { keyId, mod } from './theory';
 import { IdeasView } from './ideasView';
 import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, DRILL_GAPS, type Card, type FlashState, type RoundAnswer } from './flashcards';
 import { PianoMetronome, PianoBeat } from './pianometro';
-import { hintSvg, hintLegend, HINT_GROUP, type HintKind, type Strength } from './hints';
+import { hintLegend, type HintKind, type Strength } from './hints';
+import { ScoreMarks } from './marks';
+import { TimingPass, type TimingMark } from './drift';
 import { endRinging, releaseKey } from './pedal';
 import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
@@ -725,6 +727,7 @@ function drawScore() {
   }
   wrap.scrollTop = 0;
   clearExtraMarks();
+  marks.clearTiming();
   if (lastResult) paintResults(lastResult);
   applyReveal();
 }
@@ -757,6 +760,8 @@ function syncButtons() {
 }
 
 function clearMarks() {
+  pass = null;
+  marks.clearTiming();
   if (!cur?.rendered) return;
   for (const el of cur.rendered.els.values()) el.classList.remove('is-current', 'is-done', 'r-ok', 'r-off', 'r-missed');
 }
@@ -955,8 +960,34 @@ function waitNote(m: number) {
 const SHARP_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const midiName = (m: number) => `${SHARP_NAMES[m % 12]}${Math.floor(m / 12) - 1}`;
 
-/** A live hint stays fully visible this long, then fades. */
-const LIVE_SHOW_MS = 900;
+const marks = new ScoreMarks(() => $('#score-wrap'), () => cur?.rendered, (r) => scoreFrame(r));
+
+/** Timing of the pass being played (exercises are repeated: one bracket layer per pass). */
+let pass: { rep: number; timing: TimingPass } | null = null;
+
+/** Beat and hand of a verdict as printed: the score shows one pass. */
+function addTiming(v: LiveVerdict): boolean {
+  if (!cur || !live || v.index === undefined || v.errMs === undefined) return false;
+  const base = (cur.ex.reps ?? 1) > 1 ? (cur.ex.baseBeats ?? cur.ex.totalBeats) : cur.ex.totalBeats;
+  const rep = Math.floor(v.beat / base + 1e-6);
+  if (pass && rep < pass.rep) return false; // a last late note of the pass before
+  if (!pass || rep > pass.rep) pass = { rep, timing: new TimingPass(live.tol) };
+  pass.timing.add(cur.ex.slots ? 'R' : cur.ex.events[v.index].hand, v.beat - rep * base, v.errMs);
+  return true;
+}
+
+/** The same for a finished run: the average of its passes, so it shows what happened every time. */
+function resultTiming(out: ScoreOutput): TimingMark[] {
+  const ex = cur!.ex;
+  const base = (ex.reps ?? 1) > 1 ? (ex.baseBeats ?? ex.totalBeats) : ex.totalBeats;
+  const all = new TimingPass(exerciseTolerance(ex));
+  for (const r of out.results) {
+    if (r.errMs === null) continue;
+    const src = ex.slots ? ex.slots[r.eventIndex] : ex.events[r.eventIndex];
+    if (src) all.add(ex.slots ? 'R' : ex.events[r.eventIndex].hand, src.beat - Math.floor(src.beat / base + 1e-6) * base, r.errMs);
+  }
+  return all.marks();
+}
 
 /** Small marker in the score where a wrong or extra note was played (stays until the next run). */
 function markExtra(kind: 'wrong' | 'extra', midi?: number) {
@@ -983,12 +1014,13 @@ function clearExtraMarks() {
 }
 
 function hideLive() {
-  document.querySelectorAll('#score-wrap .live-fb').forEach((el) => el.remove());
+  marks.hideHints();
 }
 
 /**
  * Colour the note in the score (green / orange / red, worst wins within one repetition) and show
- * a symbol next to the cursor for anything that is not right (see hints.ts).
+ * a symbol over it for anything that is not right (see hints.ts). Timing is shown as a trend: a
+ * bracket over notes that are early or late together, a marker only on seriously late ones (drift.ts).
  */
 function showLive(vs: (LiveVerdict | null)[], hints = true) {
   const list = vs.filter((v): v is LiveVerdict => !!v);
@@ -1010,6 +1042,7 @@ function showLive(vs: (LiveVerdict | null)[], hints = true) {
     el.classList.remove('r-ok', 'r-off', 'r-missed');
     el.classList.add(c);
   }
+  if (list.map(addTiming).some(Boolean)) marks.timing(pass!.timing.marks());
   if (!hints) return;
   // One symbol per kind of mistake: how strong, or how many notes at once.
   const found = new Map<HintKind, { n: Strength; beat: number }>();
@@ -1019,56 +1052,11 @@ function showLive(vs: (LiveVerdict | null)[], hints = true) {
   };
   for (const v of list) {
     if (v.kind === 'wrong' || v.kind === 'extra' || v.kind === 'missed') add(v.kind, list.filter((x) => x.kind === v.kind).length, v.beat);
-    else if (v.kind !== 'ok') add(v.kind, v.strength ?? 1, v.beat);
+    else if (v.kind === 'short' || v.kind === 'long') add(v.kind, v.strength ?? 1, v.beat);
     if (v.dyn) add(v.dyn, v.dynStrength ?? 1, v.beat);
   }
-  for (const [k, h] of found) showHint(k, h.n, h.beat);
-}
-
-/** A symbol next to the cursor that fades out by itself. */
-function showHint(kind: HintKind, n: Strength, beat: number) {
-  const wrap = $('#score-wrap');
-  const all = [...wrap.querySelectorAll<HTMLElement>('.live-fb')].filter((o) => !o.classList.contains('gone'));
-  // The same mistake at the same place (notes of a chord, a key still held too long): one symbol, the strongest.
-  const key = `${kind}@${beat.toFixed(2)}`;
-  const same = all.find((o) => o.dataset.key === key);
-  if (same && Number(same.dataset.n) >= n) return;
-  const el = document.createElement('div');
-  el.innerHTML = hintSvg(kind, n);
-  el.className = `live-fb show lf-${HINT_GROUP[kind]}`;
-  el.dataset.key = key;
-  el.dataset.n = String(n);
-  wrap.appendChild(el);
-  const c = $('#cursor');
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  let left: number;
-  let top: number;
-  if (same) {
-    left = Math.max(0, parseFloat(same.style.left) + same.offsetWidth - w);
-    top = parseFloat(same.style.top);
-    same.remove();
-  } else {
-    // Left of the cursor, over what was just played, so the notes ahead stay readable.
-    const x = parseFloat(c.style.left || '0');
-    left = x - w - 10 >= 0 ? x - w - 10 : x + 10;
-    // Below any symbol still on screen in the same place.
-    top = parseFloat(c.style.top || '0') + 2;
-    for (let k = 0; k < 6; k++) {
-      const hit = all.some((o) => {
-        const ol = parseFloat(o.style.left), ot = parseFloat(o.style.top);
-        return ol < left + w + 4 && left < ol + o.offsetWidth + 4 && ot < top + h + 2 && top < ot + o.offsetHeight + 2;
-      });
-      if (!hit) break;
-      top += h + 4;
-    }
-  }
-  el.style.left = `${left}px`;
-  el.style.top = `${top}px`;
-  // Fully visible for a moment, then a slow fade (CSS), then gone.
-  window.setTimeout(() => el.classList.remove('show'), LIVE_SHOW_MS);
-  window.setTimeout(() => el.classList.add('gone'), LIVE_SHOW_MS + 600);
-  window.setTimeout(() => el.remove(), LIVE_SHOW_MS + 1300);
+  const base = (cur.ex.reps ?? 1) > 1 ? (cur.ex.baseBeats ?? cur.ex.totalBeats) : cur.ex.totalBeats;
+  for (const [k, h] of found) marks.hint(k, h.n, Math.max(0, h.beat) % base);
 }
 
 /** Up to this tempo (inclusive) the metronome also clicks the subdivisions. */
@@ -1277,6 +1265,7 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
   liveRank.clear();
   clearExtraMarks();
   hideLive();
+  marks.prepare();
   mode = countIn > 0 ? 'countin' : 'run';
   syncButtons();
   const ci = $('#count-in');
@@ -1564,6 +1553,7 @@ function paintResults(out: ScoreOutput) {
     if (!prev || rank[r.status] > rank[prev]) worst.set(el, r.status);
   }
   for (const [el, st] of worst) el.classList.add(`r-${st}`);
+  marks.timing(resultTiming(out));
 }
 
 function showResults(out: ScoreOutput, before: number, after: number, step: Step) {

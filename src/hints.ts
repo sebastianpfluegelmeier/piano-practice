@@ -68,7 +68,10 @@ export function hintLegend(): string {
   const chip = (k: HintKind, n: Strength) => `<span class="hint-chip lf-${HINT_GROUP[k]}">${hintSvg(k, n)}</span>`;
   const row = (k: HintKind, text: string, all = true) =>
     `<tr><td>${all ? ([1, 2, 3] as const).map((n) => chip(k, n)).join('') : chip(k, 1)}</td><td>${text}</td></tr>`;
+  const bracket = `<span class="tm-demo"><span class="tm-all"><span class="tm-chip">${hintSvg('late', 1)}</span></span></span>`;
   return `<table class="hint-legend"><tbody>
+    <tr><td>${bracket}</td><td><b>Several notes in a row</b> early or late: one bracket over all of them (under them: only the left hand)</td></tr>
+    <tr><td>${chip('late', 3)}</td><td><b>One note</b> far early or late. Smaller slips of single notes only turn orange.</td></tr>
     ${row('early', '<b>Early</b>: left of the beat')}
     ${row('late', '<b>Late</b>: right of the beat')}
     ${row('loud', '<b>Too loud</b>')}

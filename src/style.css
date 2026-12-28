@@ -450,7 +450,8 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
   .topbar-actions { flex-wrap: nowrap; }
   .st-sub, .ex-kicker { display: none; }
   .pv-head { flex-wrap: nowrap; }
-  .pv-title { flex: 1 1 auto; overflow: hidden; }
+  /* The title gives way (…) before the tags do. */
+  .pv-title { flex: 1 50 auto; min-width: 9rem; overflow: hidden; }
   .pv-head h2, .ex-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pv-head .ex-meta { flex-wrap: nowrap; overflow: hidden; flex: 0 1 auto; }
   .score-wrap { flex: 1 1 auto !important; min-height: 0; max-height: none; }
@@ -539,6 +540,17 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .lf-time { background: #b86e00; }
 .lf-dyn { background: #6a4fc4; }
 .lf-len { background: #0b7285; }
+.time-mark { position: absolute; z-index: 2; pointer-events: none; opacity: 0; transition: opacity 0.2s ease, left 0.15s ease, width 0.15s ease, top 0.15s ease; }
+.time-mark.show { opacity: 1; }
+.tm-all { border: 2.5px solid #b86e00; border-bottom: 0; border-radius: 5px 5px 0 0; }
+.tm-all.tm-below { border: 2.5px solid #b86e00; border-top: 0; border-radius: 0 0 5px 5px; }
+.tm-all.tm-from { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.tm-all.tm-on { border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.tm-chip { display: inline-block; padding: 0.14rem 0.28rem; border-radius: 0.35rem; line-height: 0; color: #fff; background: #b86e00; }
+.tm-all .tm-chip { position: absolute; left: 50%; top: 0; translate: -50% calc(-50% - 1px); box-shadow: 0 0 0 2px var(--paper); }
+.tm-below .tm-chip { top: 100%; translate: -50% calc(-50% + 1px); }
+.tm-demo { display: inline-block; position: relative; width: 9.5rem; height: 1.6rem; }
+.tm-demo .tm-all { position: absolute; inset: 0.75rem 0.3rem 0 0.2rem; }
 .hint-svg { height: 1em; font-size: 1rem; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .hint-svg .fill { fill: currentColor; stroke: none; }
 .hint-svg .open { stroke-width: 1.6; }
@@ -547,6 +559,8 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .hint-chip .hint-svg { font-size: 1.15rem; }
 .hint-legend.hint-legend { width: auto; border-collapse: collapse; margin: 0.5rem 0; }
 .hint-legend.hint-legend td { padding: 0.15rem 0.7rem 0.15rem 0; vertical-align: middle; border: 0; }
+.hint-legend.hint-legend td:first-child { white-space: nowrap; }
+.tm-demo .tm-chip { box-shadow: none; }
 .hint-details summary { cursor: pointer; color: var(--accent); }
 .extra-mark {
   position: absolute; z-index: 2; translate: -50% 0; padding: 0.05rem 0.35rem; border-radius: 99px; pointer-events: none;

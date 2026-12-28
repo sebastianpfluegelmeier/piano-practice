@@ -11,6 +11,8 @@ export interface Rendered {
   els: Map<number, Element>;
   /** Cursor anchors: x position and system for each distinct onset beat. */
   anchors: { beat: number; x: number; sys: number; k?: number }[];
+  /** Staves per system (1 or 2). */
+  staves: number;
   systems: { top: number; height: number; startBeat: number; endBeat: number }[];
   /** Note area of each bar (after clef/key/time signature), for hiding bars not yet revealed. */
   bars: { bar: number; sys: number; x0: number; x1: number }[];
@@ -756,5 +758,5 @@ export function renderScore(container: HTMLElement, full: Exercise, width: numbe
   }
   // Same beat: end of the previous bar first, then the bar start, then notes.
   anchors.sort((a, b) => a.beat - b.beat || (a.k ?? 2) - (b.k ?? 2));
-  return { els, anchors, systems: sysInfo, bars: barInfo, svg };
+  return { els, anchors, staves: hands.length, systems: sysInfo, bars: barInfo, svg };
 }
