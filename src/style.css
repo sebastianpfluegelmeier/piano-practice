@@ -531,7 +531,7 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 
 /* ---------- live feedback while playing ---------- */
 .live-fb {
-  position: absolute; z-index: 3; padding: 0.25rem 0.5rem; border-radius: 0.6rem; line-height: 0; white-space: nowrap; pointer-events: none;
+  position: absolute; z-index: 3; padding: 0.14rem 0.28rem; border-radius: 0.35rem; line-height: 0; white-space: nowrap; pointer-events: none;
   opacity: 0; transition: opacity 1s ease-in; color: #fff; background: #555; box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
 }
 .live-fb.show { opacity: 1; transition: opacity 0.06s ease; }
@@ -539,12 +539,12 @@ td .sub { color: var(--muted); font-size: 0.78rem; }
 .lf-time { background: #b86e00; }
 .lf-dyn { background: #6a4fc4; }
 .lf-len { background: #0b7285; }
-.hint-svg { height: 1em; font-size: 1.75rem; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.hint-svg { height: 1em; font-size: 1rem; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .hint-svg .fill { fill: currentColor; stroke: none; }
 .hint-svg .open { stroke-width: 1.6; }
 .hint-svg .gap { stroke-width: 2.4; stroke-dasharray: 3.2 4.2; }
 .hint-chip { display: inline-block; margin: 0 0.35rem 0.35rem 0; padding: 0.2rem 0.45rem; border-radius: 0.5rem; color: #fff; line-height: 0; }
-.hint-chip .hint-svg { font-size: 1.35rem; }
+.hint-chip .hint-svg { font-size: 1.15rem; }
 .hint-legend.hint-legend { width: auto; border-collapse: collapse; margin: 0.5rem 0; }
 .hint-legend.hint-legend td { padding: 0.15rem 0.7rem 0.15rem 0; vertical-align: middle; border: 0; }
 .hint-details summary { cursor: pointer; color: var(--accent); }
