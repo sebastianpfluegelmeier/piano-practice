@@ -4,6 +4,7 @@
 
 import { isStruck, type Exercise } from './types';
 import { exerciseTolerance, lengthLimits } from './scoring';
+import type { Strength } from './hints';
 
 /** wrong: a key that isn't written here; extra: a written pitch played once too often (or far off its time). */
 export type LiveKind = 'ok' | 'early' | 'late' | 'wrong' | 'extra' | 'missed' | 'short' | 'long';
@@ -13,15 +14,21 @@ export interface LiveVerdict {
   /** Event index (or chord slot index); missing for wrong and extra notes. */
   index?: number;
   errMs?: number;
+  /** How far off (early, late, short, long): 1 slightly, 2 clearly, 3 far. */
+  strength?: Strength;
   dyn?: 'loud' | 'soft';
+  dynStrength?: Strength;
   midi?: number;
   /** Beat the verdict belongs to (for grouping missed notes of one chord). */
   beat: number;
 }
 
 /** Louder/softer than the player's own recent level by this factor counts as too loud/soft. */
-const LOUD = 1.3;
-const SOFT = 0.75;
+const LOUD = [1.3, 1.42, 1.58];
+const SOFT = [0.75, 0.62, 0.48];
+
+/** 1–3 by how many of the two upper limits `x` passes. */
+const grade = (x: number, two: number, three: number): Strength => (x > three ? 3 : x > two ? 2 : 1);
 
 interface Target {
   i: number;
@@ -48,8 +55,8 @@ export class LiveJudge {
   private norms: number[] = [];
   private slotsStarted = new Set<number>();
   private slotsReported = new Set<number>();
-  /** Keys down that matched a written note: when they went down, and whether "too long" was said. */
-  private held = new Map<number, { g: Target; on: number; flagged: boolean }>();
+  /** Keys down that matched a written note: when they went down, and how strongly "too long" was said. */
+  private held = new Map<number, { g: Target; on: number; long: number }>();
 
   /** Keys released too early, but still sounding through the pedal. */
   private ringing = new Map<number, { g: Target; on: number }>();
@@ -102,10 +109,9 @@ export class LiveJudge {
     }
     best.done = true;
     this.ringing.delete(midi);
-    this.held.set(midi, { g: best, on: t, flagged: false });
+    this.held.set(midi, { g: best, on: t, long: 0 });
     const err = t - best.t;
-    const kind: LiveKind = Math.abs(err) <= this.tol ? 'ok' : err < 0 ? 'early' : 'late';
-    return { kind, index: best.i, errMs: Math.round(err), dyn: this.dynamics(vel, best.level), beat: best.beat };
+    return { ...this.timing(err), index: best.i, ...this.dynamics(vel, best.level), beat: best.beat };
   }
 
   /** A key came up at `t` ms: too short? (Too long is reported by sweep while the key is still down.) */
@@ -118,9 +124,8 @@ export class LiveJudge {
       this.ringing.set(midi, { g: h.g, on: h.on });
       return null;
     }
-    if (h.g.min !== undefined && len < h.g.min) return { kind: 'short', index: h.g.i, midi, beat: h.g.beat };
-    if (!h.flagged && h.g.max !== undefined && len > h.g.max) return { kind: 'long', index: h.g.i, midi, beat: h.g.beat };
-    return null;
+    if (h.g.min !== undefined && len < h.g.min) return this.tooShort(h.g, midi, len);
+    return this.tooLong(h, midi, len);
   }
 
   /** Pedal down or up at `t` ms: when it comes up, notes it kept sounding may turn out too short. */
@@ -128,22 +133,43 @@ export class LiveJudge {
     this.pedal = down;
     if (down) return [];
     const out: LiveVerdict[] = [];
-    for (const [midi, r] of this.ringing) if (t - r.on < r.g.min!) out.push({ kind: 'short', index: r.g.i, midi, beat: r.g.beat });
+    for (const [midi, r] of this.ringing) if (t - r.on < r.g.min!) out.push(this.tooShort(r.g, midi, t - r.on));
     this.ringing.clear();
     return out;
   }
 
+  private timing(err: number): Pick<LiveVerdict, 'kind' | 'errMs' | 'strength'> {
+    const off = Math.abs(err) / this.tol;
+    const errMs = Math.round(err);
+    return off <= 1 ? { kind: 'ok', errMs } : { kind: err < 0 ? 'early' : 'late', errMs, strength: grade(off, 1.6, 2.5) };
+  }
+
+  private tooShort(g: Target, midi: number, len: number): LiveVerdict {
+    return { kind: 'short', index: g.i, midi, beat: g.beat, strength: grade(1 - len / g.min!, 0.25, 0.55) };
+  }
+
+  /** Held past its length: reported once when it happens, and again as it gets worse. */
+  private tooLong(h: { g: Target; on: number; long: number }, midi: number, len: number): LiveVerdict | null {
+    const max = h.g.max;
+    if (max === undefined || len <= max) return null;
+    const strength = grade(len - max, Math.min(0.35 * max, 0.5 * this.beatMs), Math.min(0.8 * max, this.beatMs));
+    if (strength <= h.long) return null;
+    h.long = strength;
+    return { kind: 'long', index: h.g.i, midi, beat: h.g.beat, strength };
+  }
+
   /** Compare with the player's own recent level (accented notes are expected to be louder). */
-  private dynamics(vel: number, level: number): 'loud' | 'soft' | undefined {
+  private dynamics(vel: number, level: number): Pick<LiveVerdict, 'dyn' | 'dynStrength'> {
     const norm = vel / level;
     const recent = this.norms.slice(-8);
     this.norms.push(norm);
-    if (recent.length < 3) return undefined;
+    if (recent.length < 3) return {};
     const sorted = [...recent].sort((a, b) => a - b);
     const base = sorted[sorted.length >> 1];
-    if (norm > base * LOUD) return 'loud';
-    if (norm < base * SOFT) return 'soft';
-    return undefined;
+    const r = norm / base;
+    if (r > LOUD[0]) return { dyn: 'loud', dynStrength: grade(r, LOUD[1], LOUD[2]) };
+    if (r < SOFT[0]) return { dyn: 'soft', dynStrength: grade(-r, -SOFT[1], -SOFT[2]) };
+    return {};
   }
 
   private onSlotNote(midi: number, t: number): LiveVerdict | null {
@@ -155,7 +181,7 @@ export class LiveJudge {
     if (this.slotsStarted.has(k)) return null;
     this.slotsStarted.add(k);
     const err = t - s.beat * this.beatMs;
-    return { kind: Math.abs(err) <= this.tol ? 'ok' : err < 0 ? 'early' : 'late', index: k, errMs: Math.round(err), beat: s.beat };
+    return { ...this.timing(err), index: k, beat: s.beat };
   }
 
   /** Notes whose time has passed without being played, up to `t` ms. */
@@ -179,10 +205,8 @@ export class LiveJudge {
     }
     // Keys still down past their length into a rest.
     for (const [midi, h] of this.held) {
-      if (!h.flagged && h.g.max !== undefined && t - h.on > h.g.max) {
-        h.flagged = true;
-        out.push({ kind: 'long', index: h.g.i, midi, beat: h.g.beat });
-      }
+      const v = this.tooLong(h, midi, t - h.on);
+      if (v) out.push(v);
     }
     return out;
   }

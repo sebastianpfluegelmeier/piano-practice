@@ -22,10 +22,12 @@ import { keyId, mod } from './theory';
 import { IdeasView } from './ideasView';
 import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, DRILL_GAPS, type Card, type FlashState, type RoundAnswer } from './flashcards';
 import { PianoMetronome, PianoBeat } from './pianometro';
+import { hintSvg, hintLegend, HINT_GROUP, type HintKind, type Strength } from './hints';
 import { endRinging, releaseKey } from './pedal';
 import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
 import { PIECES, sectionsOf } from './pieces';
+import { syncOffset } from './sync';
 import { LiveJudge, type LiveVerdict } from './live';
 import { MicRecorder, findOnset, combine as combineCalib, attackLevel, fitLoudness, effectiveVelocity, loudnessAt, type LoudnessModel } from './miccalib';
 
@@ -49,7 +51,7 @@ const midi = new Midi();
 const audio = new Audio();
 let ideas: IdeasView | null = null;
 const pianoMetro = new PianoMetronome({ available: () => midi.sysex && !!midi.piano(), send: (b) => midi.sendSysex(b), listen: (fn) => midi.onSysex(fn) });
-const pianoBeat = new PianoBeat(pianoMetro, (t) => audio.stablePerfAt(t));
+const pianoBeat = new PianoBeat(pianoMetro, () => audio.ensure().currentTime);
 let kb: Keyboard;
 const rng = makeRng(randomSeed());
 
@@ -90,6 +92,7 @@ function goTab(v: string) {
       ideas = new IdeasView({
         audio, midi, uid,
         latencyMs: runLat,
+        volumeSlider: () => volumeSlider(true),
         ready: async () => void (runOnBeat = await readyMetronome()),
         metronomeVolume: () => settings.metronome,
         stopOthers: () => stopAll(),
@@ -187,6 +190,7 @@ function practiceSkeleton() {
         <p class="ex-sub" id="ex-sub"></p>
       </div>
       <div class="ex-meta" id="ex-meta"></div>
+      ${volumeSlider(true)}
       <div class="ex-tempo">
         <button class="tempo-step" id="tempo-down" type="button" aria-label="Slower">−</button>
         <div class="tempo-box"><strong id="ex-bpm"></strong><span>BPM</span></div>
@@ -955,7 +959,7 @@ const midiName = (m: number) => `${SHARP_NAMES[m % 12]}${Math.floor(m / 12) - 1}
 const LIVE_SHOW_MS = 900;
 
 /** Small marker in the score where a wrong or extra note was played (stays until the next run). */
-function markExtra(midi?: number) {
+function markExtra(kind: 'wrong' | 'extra', midi?: number) {
   const c = $('#cursor');
   if (c.hidden || !c.style.left) return;
   const wrap = $('#score-wrap');
@@ -965,7 +969,7 @@ function markExtra(midi?: number) {
   const near = [...wrap.querySelectorAll<HTMLElement>('.extra-mark')].filter((m) => Math.abs(parseFloat(m.style.left) - x) < 22 && Math.abs(parseFloat(m.dataset.top ?? '0') - top) < 1).length;
   const m = document.createElement('div');
   m.className = 'extra-mark';
-  m.textContent = midi !== undefined ? `+${midiName(midi)}` : '+';
+  m.textContent = `${kind === 'wrong' ? '×' : '+'}${midi !== undefined ? midiName(midi) : ''}`;
   m.dataset.top = String(top);
   m.style.left = `${x}px`;
   // At the bottom edge of the line, clear of the live bubbles (which sit at the top).
@@ -984,14 +988,14 @@ function hideLive() {
 
 /**
  * Colour the note in the score (green / orange / red, worst wins within one repetition) and show
- * a short hint next to the cursor for anything that is not right.
+ * a symbol next to the cursor for anything that is not right (see hints.ts).
  */
-function showLive(vs: (LiveVerdict | null)[]) {
+function showLive(vs: (LiveVerdict | null)[], hints = true) {
   const list = vs.filter((v): v is LiveVerdict => !!v);
   if (!list.length || !cur) return;
   const cls = { ok: 'r-ok', early: 'r-off', late: 'r-off', wrong: 'r-off', extra: 'r-off', missed: 'r-missed', short: 'r-off', long: 'r-off' } as const;
   // Wrong and extra notes have no note of their own in the score: mark where they happened.
-  for (const v of list) if ((v.kind === 'wrong' || v.kind === 'extra') && v.index === undefined) markExtra(v.midi);
+  for (const v of list) if ((v.kind === 'wrong' || v.kind === 'extra') && v.index === undefined) markExtra(v.kind, v.midi);
   const rank = { 'r-ok': 0, 'r-off': 1, 'r-missed': 2 } as const;
   for (const v of list) {
     if (v.index === undefined) continue;
@@ -1006,55 +1010,58 @@ function showLive(vs: (LiveVerdict | null)[]) {
     el.classList.remove('r-ok', 'r-off', 'r-missed');
     el.classList.add(c);
   }
-  // One message for the most important verdict; a fresh one isn't replaced by something less important.
-  const order: LiveVerdict['kind'][] = ['wrong', 'extra', 'missed', 'late', 'early', 'short', 'long', 'ok'];
-  const v = [...list].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (b.dyn ? 1 : 0) - (a.dyn ? 1 : 0))[0];
-  const dyn = v.dyn === 'loud' ? 'too loud' : v.dyn === 'soft' ? 'too soft' : '';
-  let text = '';
-  let kind = '';
-  if (v.kind === 'wrong' || v.kind === 'extra') {
-    const what = v.kind === 'wrong' ? 'Wrong note' : 'Extra note';
-    const n = list.filter((x) => x.kind === v.kind).length;
-    text = n > 1 ? `${n} ${what.toLowerCase()}s` : v.midi !== undefined ? `${what} ${midiName(v.midi)}` : what;
-    kind = 'bad';
-  } else if (v.kind === 'missed') {
-    const n = list.filter((x) => x.kind === 'missed').length;
-    text = n > 1 ? `Missed ${n} notes` : v.midi !== undefined ? `Missed ${midiName(v.midi)}` : 'Missed';
-    kind = 'bad';
-  } else if (v.kind === 'late' || v.kind === 'early') {
-    text = `${v.kind === 'late' ? 'Late' : 'Early'} ${Math.abs(v.errMs ?? 0)} ms${dyn ? ` · ${dyn}` : ''}`;
-    kind = 'time';
-  } else if (v.kind === 'short' || v.kind === 'long') {
-    const note = v.midi !== undefined ? ` ${midiName(v.midi)}` : '';
-    text = v.kind === 'short' ? `Too short${note}` : `Held too long${note}`;
-    kind = 'len';
-  } else if (dyn) {
-    text = dyn[0].toUpperCase() + dyn.slice(1);
-    kind = 'dyn';
+  if (!hints) return;
+  // One symbol per kind of mistake: how strong, or how many notes at once.
+  const found = new Map<HintKind, { n: Strength; beat: number }>();
+  const add = (k: HintKind, n: number, beat: number) => {
+    const have = found.get(k);
+    if (!have || n > have.n) found.set(k, { n: Math.min(3, n) as Strength, beat });
+  };
+  for (const v of list) {
+    if (v.kind === 'wrong' || v.kind === 'extra' || v.kind === 'missed') add(v.kind, list.filter((x) => x.kind === v.kind).length, v.beat);
+    else if (v.kind !== 'ok') add(v.kind, v.strength ?? 1, v.beat);
+    if (v.dyn) add(v.dyn, v.dynStrength ?? 1, v.beat);
   }
-  if (!text) return;
-  // Each hint is its own bubble: a new one doesn't remove the last, every bubble fades on its own.
+  for (const [k, h] of found) showHint(k, h.n, h.beat);
+}
+
+/** A symbol next to the cursor that fades out by itself. */
+function showHint(kind: HintKind, n: Strength, beat: number) {
   const wrap = $('#score-wrap');
+  const all = [...wrap.querySelectorAll<HTMLElement>('.live-fb')].filter((o) => !o.classList.contains('gone'));
+  // The same mistake at the same place (notes of a chord, a key still held too long): one symbol, the strongest.
+  const key = `${kind}@${beat.toFixed(2)}`;
+  const same = all.find((o) => o.dataset.key === key);
+  if (same && Number(same.dataset.n) >= n) return;
   const el = document.createElement('div');
-  el.textContent = text;
-  el.className = `live-fb show lf-${kind}`;
+  el.innerHTML = hintSvg(kind, n);
+  el.className = `live-fb show lf-${HINT_GROUP[kind]}`;
+  el.dataset.key = key;
+  el.dataset.n = String(n);
   wrap.appendChild(el);
   const c = $('#cursor');
-  // Left of the cursor, over what was just played, so the notes ahead stay readable.
-  const x = parseFloat(c.style.left || '0');
   const w = el.offsetWidth;
   const h = el.offsetHeight;
-  const left = x - w - 10 >= 0 ? x - w - 10 : x + 10;
-  // Below any bubble still on screen in the same place.
-  let top = parseFloat(c.style.top || '0') + 2;
-  const others = [...wrap.querySelectorAll<HTMLElement>('.live-fb')].filter((o) => o !== el && !o.classList.contains('gone'));
-  for (let k = 0; k < 6; k++) {
-    const hit = others.some((o) => {
-      const ol = parseFloat(o.style.left), ot = parseFloat(o.style.top);
-      return ol < left + w + 4 && left < ol + o.offsetWidth + 4 && ot < top + h + 2 && top < ot + o.offsetHeight + 2;
-    });
-    if (!hit) break;
-    top += h + 4;
+  let left: number;
+  let top: number;
+  if (same) {
+    left = Math.max(0, parseFloat(same.style.left) + same.offsetWidth - w);
+    top = parseFloat(same.style.top);
+    same.remove();
+  } else {
+    // Left of the cursor, over what was just played, so the notes ahead stay readable.
+    const x = parseFloat(c.style.left || '0');
+    left = x - w - 10 >= 0 ? x - w - 10 : x + 10;
+    // Below any symbol still on screen in the same place.
+    top = parseFloat(c.style.top || '0') + 2;
+    for (let k = 0; k < 6; k++) {
+      const hit = all.some((o) => {
+        const ol = parseFloat(o.style.left), ot = parseFloat(o.style.top);
+        return ol < left + w + 4 && left < ol + o.offsetWidth + 4 && ot < top + h + 2 && top < ot + o.offsetHeight + 2;
+      });
+      if (!hit) break;
+      top += h + 4;
+    }
   }
   el.style.left = `${left}px`;
   el.style.top = `${top}px`;
@@ -1107,7 +1114,9 @@ function runLat(): number {
 async function readyMetronome(): Promise<boolean> {
   if (settings.metronomeSound !== 'own' || settings.metronome <= 0) return false;
   if (!midi.sysex) await midi.enableSysex();
-  const ok = await pianoMetro.prepare(settings.metronome);
+  pianoMetro.setVolume(settings.metronome);
+  pianoBeat.mute(false);
+  const ok = await pianoMetro.prepare();
   if (!pianoMetro.beatShiftKnown) pianoMetro.beatShift = settings.beatShift;
   return ok;
 }
@@ -1220,6 +1229,38 @@ function showAutoNext(text: string | null, ms = 0, kind = '') {
   if (text) el.textContent = text;
 }
 
+/** The run turned out to start `d` ms later. */
+function moveStart(d: number) {
+  t0Perf += d;
+  for (const p of played) {
+    p.on -= d;
+    if (p.off !== null) p.off -= d;
+    if (p.soundOff !== undefined) p.soundOff -= d;
+  }
+}
+
+/** Notes that all fit, but shifted as a whole, mean that the piano's metronome and the app came apart. */
+function checkSync(minNotes?: number): boolean {
+  if (!runOnBeat || !cur) return false;
+  const d = syncOffset(cur.ex, played, minNotes);
+  if (d === null) return false;
+  pianoBeat.shift(d);
+  moveStart(d);
+  feedback(`The metronome was ${Math.abs(Math.round(d))} ms ${d > 0 ? 'later' : 'earlier'} than the app thought. Corrected, your notes count.`);
+  // Judge what has been played so far again.
+  hideLive();
+  clearExtraMarks();
+  clearMarks();
+  liveRank.clear();
+  if (!live) return true;
+  live = new LiveJudge(cur.ex, pedalDown);
+  for (const p of played) {
+    showLive([live.onNote(p.midi, mapVel(p.vel), p.on)], false);
+    if (p.off !== null) showLive([live.onNoteOff(p.midi, p.off)], false);
+  }
+  return true;
+}
+
 /**
  * Play one run whose beat 0 is at ctx time `t0` (after `countIn` beats of count-in, 0 for a run
  * that follows another without a break). `n` = position in the chain of runs.
@@ -1227,16 +1268,8 @@ function showAutoNext(text: string | null, ms = 0, kind = '') {
 function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
   const beatMs = 60000 / ex.bpm;
   const endBeat = soundEnd(ex);
-  runOnBeat = audio.beatOut !== null && settings.metronome > 0 && !ex.meter && pianoBeat.can(60 / ex.bpm, ex.beatsPerBar);
+  runOnBeat = audio.beatOut !== null && pianoBeat.covers(t0);
   t0Perf = audio.pianoTimeOf(t0) ?? (n === 1 ? audio.perfAt(t0) : audio.stablePerfAt(t0));
-  const moveStart = (d: number) => {
-    t0Perf += d;
-    for (const p of played) {
-      p.on -= d;
-      if (p.off !== null) p.off -= d;
-      if (p.soundOff !== undefined) p.soundOff -= d;
-    }
-  };
   startLagMonitor();
   played = [];
   live = settings.liveFeedback ? new LiveJudge(ex, pedalDown) : null;
@@ -1285,9 +1318,9 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
       audio.sampleClock();
     } else {
       audio.sampleClock();
+      ci.hidden = true;
       if (mode === 'countin') {
         mode = 'run';
-        ci.hidden = true;
         // Refine the start time from the clock readings taken during the count-in.
         if (byPiano === null && audio.clockSamples() >= 5) {
           const d = audio.stablePerfAt(t0) - t0Perf;
@@ -1495,6 +1528,7 @@ async function finishRun() {
     );
     return;
   }
+  checkSync(4);
   endChain(scoreAndRecord(ex, played, t - t0Perf - runLat()));
 }
 
@@ -1865,6 +1899,7 @@ function onNote(m: NoteMsg) {
       if (pendingRun) endRinging(pendingRun.played, m.t - pendingRun.t0Perf - runLat(), m.midi);
     }
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
+    if (m.type === 'on' && checkSync()) return;
     if (m.type === 'on' && live) showLive([live.onNote(m.midi, mapVel(m.vel), t)]);
     else if (m.type === 'off') {
       if (live) showLive([live.onNoteOff(m.midi, t)]);
@@ -2199,6 +2234,24 @@ function applyMetronomeSound() {
   if (!pianoMetro.beatShiftKnown) pianoMetro.beatShift = settings.beatShift;
 }
 
+const METRONOME_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 3h7l4 18h-15zM6 15h12M12 15l6-9"/></svg>';
+
+/** Metronome volume: on the exercise screen, in Ideas and in Settings (all show the same value). */
+function volumeSlider(icon = false): string {
+  const input = `<input class="met-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}" aria-label="Metronome volume">`;
+  return icon ? `<label class="met-box" title="Metronome volume">${METRONOME_ICON}${input}</label>` : input;
+}
+
+/** Heard at once, also in the middle of a run. */
+function setMetronomeVolume(v: number, from?: Element) {
+  settings.metronome = v;
+  audio.volume = v;
+  if (v > 0) pianoMetro.setVolume(v);
+  pianoBeat.mute(v <= 0);
+  for (const el of document.querySelectorAll<HTMLInputElement>('.met-vol')) if (el !== from) el.value = String(v);
+  void saveSettings();
+}
+
 function setLatency(ms: number) {
   settings.latencyMs = ms;
   settings.latencyBy = { ...settings.latencyBy, [settings.metronomeSound]: ms };
@@ -2297,7 +2350,7 @@ function renderSettings() {
           }</small>
           <small id="met-lat">${metLatencyNote()}</small>
         </div>
-        <label class="field"><span>Metronome volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}"></label>
+        <label class="field"><span>Metronome volume</span>${volumeSlider()}</label>
         <div class="field"><span>Latency compensation</span>
           <div class="row"><input id="s-lat" type="number" step="1" min="-200" max="300" value="${settings.latencyMs}" style="width:7rem"> <span>ms</span>
           <button class="quiet-button" id="s-miccal" type="button">Calibrate with microphone</button>
@@ -2331,7 +2384,8 @@ function renderSettings() {
           </select>
         </label>
         <label class="check"><input id="s-auto" type="checkbox"${settings.autoContinue ? ' checked' : ''}> Keep going: a run at ${AUTO_SCORE}+ by its last bar flows straight into the next one (up to ${CHAIN_MAX} in a row)</label>
-        <label class="check"><input id="s-live" type="checkbox"${settings.liveFeedback ? ' checked' : ''}> Live feedback while playing (wrong, missed, early, late, too loud, too soft)</label>
+        <label class="check"><input id="s-live" type="checkbox"${settings.liveFeedback ? ' checked' : ''}> Live feedback while playing</label>
+        <details class="hint-details"><summary>What the symbols mean</summary>${hintLegend()}<small>More arrowheads, chevrons or blocks: further off (slightly, clearly, far).</small></details>
         <label class="field"><span>Repetitions per run</span>
           <select id="s-reps">${opt('auto', 'Auto: up to 4× for short patterns, about 30 s per run', String(settings.reps))}${opt('1', 'Once', String(settings.reps))}${opt('2', 'Up to 2×', String(settings.reps))}${opt('4', 'Up to 4×', String(settings.reps))}</select>
           <small>Exercises that already repeat a figure (trills, thumb-under, rotation…) are never looped.</small>
@@ -2381,10 +2435,6 @@ function renderSettings() {
     renderSettings();
   };
   $('#s-mettest').onclick = () => void testMetronome();
-  ($('#s-vol') as HTMLInputElement).oninput = (e) => {
-    settings.metronome = Number((e.target as HTMLInputElement).value);
-    void saveSettings();
-  };
   ($('#s-lat') as HTMLInputElement).onchange = (e) => {
     setLatency(Math.round(Number((e.target as HTMLInputElement).value) || 0));
     void saveSettings();
@@ -2512,6 +2562,7 @@ function renderTimingDiag() {
     ['Browser delay during the last run (95 % / max)', lag95 === null ? '–' : `${lag95} / ${lagMax} ms`],
     ['Latency compensation', `${settings.latencyMs} ms${settings.latencyMs === 0 ? ' (not calibrated yet)' : ''}`],
   ];
+  if (pianoMetro.log.length) rows.push(['Piano metronome, latest first', [...pianoMetro.log].reverse().join('\n')]);
   const err = tm.mode === 'stamps' ? 2 : Math.max(s95 ?? 0, lag95 ?? 0);
   const verdict =
     tm.events < 8
@@ -2521,7 +2572,7 @@ function renderTimingDiag() {
             ? `In the app, notes are timed to within about ±${Math.max(2, err)} ms.`
             : `In the app, note times can be off by up to about ${err} ms.`
         } Before that, the cable adds about 1 ms over USB; Bluetooth MIDI can add up to about 15 ms of jitter on iPad. Timing tolerances are 20–40 ms (wider below 75 BPM: 5 % of a beat, up to 80 ms) and normal human variation is 10–30 ms, so with USB the timing score reflects your playing; over Bluetooth, differences of a few points can be noise.`;
-  el.innerHTML = `<div class="scroll"><table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${esc(v)}</td></tr>`).join('')}</tbody></table></div><p class="feedback">${esc(verdict)}</p>`;
+  el.innerHTML = `<div class="scroll"><table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num" style="white-space:pre-line">${esc(v)}</td></tr>`).join('')}</tbody></table></div><p class="feedback">${esc(verdict)}</p>`;
 }
 
 async function calibrate() {
@@ -2903,6 +2954,10 @@ async function boot() {
   renderUserCtl();
   for (const b of document.querySelectorAll<HTMLButtonElement>('.activity-tab')) b.onclick = () => goTab(b.dataset.view!);
   $('#midi-pill').onclick = () => showView('settings');
+  document.addEventListener('input', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.classList.contains('met-vol')) setMetronomeVolume(Number(el.value), el);
+  });
   midi.on(onNote);
   midi.onPedal(onPedal);
   midi.onChange(() => {

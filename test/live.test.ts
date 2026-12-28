@@ -50,4 +50,34 @@ describe('live feedback', () => {
     expect(j.onNote(far, 70, evs[2].beat * beatMs)?.kind).toBe('wrong');
     expect(j.onNote(far, 70, -2 * beatMs)).toBeNull();
   });
+
+  it('grades early/late against the tolerance and loudness against the recent level', () => {
+    const at = (x: number) => new LiveJudge(ex).onNote(evs[0].midi, 70, evs[0].beat * beatMs + x * new LiveJudge(ex).tol);
+    expect([0.9, 1.3, 2, 2.7].map((x) => at(x)?.strength)).toEqual([undefined, 1, 2, 3]);
+    expect([at(-1.3), at(-2)].map((v) => [v?.kind, v?.strength])).toEqual([['early', 1], ['early', 2]]);
+    const dyn = (vel: number) => {
+      const j = new LiveJudge(ex);
+      for (let i = 0; i < 4; i++) j.onNote(evs[i].midi, 70, evs[i].beat * beatMs);
+      return j.onNote(evs[4].midi, vel, evs[4].beat * beatMs);
+    };
+    expect([72, 95, 105, 120, 50, 40, 25].map((v) => [dyn(v)?.dyn, dyn(v)?.dynStrength])).toEqual([
+      [undefined, undefined], ['loud', 1], ['loud', 2], ['loud', 3], ['soft', 1], ['soft', 2], ['soft', 3],
+    ]);
+  });
+});
+
+it('a key held on past its end is reported again as it gets worse, not repeatedly', () => {
+  const note = (midi: number, beat: number, dur: number) => ({ midi, beat, dur, hand: 'R' as const, pitch: { letter: 0, acc: 0, octave: 4 } });
+  const ex = { ...buildExercise(FAMILIES[0], FAMILIES[0].sample({ rng: makeRng(1), keyWeight: () => 1 }), 60, 1), slots: undefined, events: [note(60, 0, 1), note(62, 4, 1)], totalBeats: 5 } as never;
+  const j = new LiveJudge(ex);
+  j.onNote(60, 70, 0);
+  const seen: unknown[] = [];
+  for (let t = 0; t < 3500; t += 50) for (const v of j.sweep(t)) seen.push([v.kind, v.strength]);
+  expect(seen).toEqual([['long', 1], ['long', 2], ['long', 3]]);
+  expect(j.onNoteOff(60, 3550)).toBeNull();
+  for (const [len, n] of [[700, 1], [500, 2], [200, 3]]) {
+    const q = new LiveJudge(ex);
+    q.onNote(60, 70, 0);
+    expect(q.onNoteOff(60, len)).toMatchObject({ kind: 'short', strength: n });
+  }
 });

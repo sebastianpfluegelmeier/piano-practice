@@ -71,6 +71,8 @@ export const BEAT_SHIFTS = [-1, 0, 1] as const;
 
 /** Reports this soon after a toggle may still describe the state before it. */
 const SETTLE_MS = 600;
+/** A toggle is a key press for the piano: the next one, or a question about the result, has to wait. */
+const PRESS_MS = 300;
 
 /** The piano's metronome: protocol and on/off state. */
 export class PianoMetronome {
@@ -83,8 +85,12 @@ export class PianoMetronome {
   beatShiftKnown = false;
   /** Called when a toggle went the wrong way and was repeated at time t. */
   onCorrected: ((on: boolean, t: number) => void) | null = null;
-  private reported: { on: boolean; t: number } | null = null;
+  /** Volume 1–10, set in the app. */
+  private level = 5;
+  /** What happened lately, for the diagnostics in Settings. */
+  readonly log: string[] = [];
   private lastToggle = -1e9;
+  private confirmed = true;
   private checkTimer = 0 as unknown as ReturnType<typeof setTimeout>;
   private waiting = new Set<(r: Reply) => void>();
   private preparing: Promise<boolean> | null = null;
@@ -98,12 +104,18 @@ export class PianoMetronome {
       if (!r) return;
       const s = valueAt(r, ADDR.status);
       if (s !== null) {
-        this.reported = { on: s !== 0, t };
+        if (s !== 0 && this.on && !this.confirmed) this.note(`started, confirmed after ${Math.round(t - this.lastToggle)} ms`);
+        if (s !== 0) this.confirmed = true;
         // Someone pressed the metronome key on the piano itself.
         if (t - this.lastToggle > SETTLE_MS) this.on = s !== 0;
       }
       for (const w of [...this.waiting]) w(r);
     });
+  }
+
+  note(what: string) {
+    this.log.push(`${new Date().toTimeString().slice(0, 8)} ${what}`);
+    if (this.log.length > 14) this.log.shift();
   }
 
   private ask<T>(msg: number[], pick: (r: Reply) => T | null, ms: number): Promise<T | null> {
@@ -127,15 +139,23 @@ export class PianoMetronome {
     return this.ask(rq1(addr, size), (r) => valueAt(r, addr, size), ms);
   }
 
-  /** Before a run: take control, make sure it is off, set the volume (0..1). False: not usable. */
-  prepare(volume: number): Promise<boolean> {
-    this.preparing ??= this.doPrepare(volume)
+  /** Volume 0..1 as in the app (the piano has ten steps); heard at once while it plays. */
+  setVolume(v: number) {
+    const level = Math.max(1, Math.min(10, Math.round(v * 10)));
+    if (level === this.level) return;
+    this.level = level;
+    if (this.ready && this.port.available()) this.port.send(dt1(ADDR.volume, [level]));
+  }
+
+  /** Before a run: take control and make sure it is off, set the volume. False: not usable. */
+  prepare(): Promise<boolean> {
+    this.preparing ??= this.doPrepare()
       .catch(() => (this.ready = false))
       .finally(() => (this.preparing = null));
     return this.preparing;
   }
 
-  private async doPrepare(volume: number): Promise<boolean> {
+  private async doPrepare(): Promise<boolean> {
     if (!this.port.available()) return (this.ready = false);
     // Every time: the piano forgets these when it is switched off, and tempo or beat may have been
     // changed on the piano.
@@ -143,13 +163,20 @@ export class PianoMetronome {
     this.port.send(dt1(ADDR.notify, [0, 1]));
     this.tempo = 0;
     this.beat = -1;
+    // Just switched off: the answer could still be the state before.
+    const wait = this.lastToggle + PRESS_MS - now();
+    if (wait > 0) await sleep(wait);
     let s = await this.read(ADDR.status);
     if (s === null) s = await this.read(ADDR.status);
     if (s === null) return (this.ready = false);
     this.on = s !== 0;
-    this.toggle(false);
+    if (this.on) {
+      this.note('was still running: switched off');
+      this.toggle(false);
+      await sleep(PRESS_MS);
+    }
     if (!this.probed) await this.probeBeats();
-    this.port.send(dt1(ADDR.volume, [Math.max(1, Math.min(10, Math.round(volume * 10)))]));
+    this.port.send(dt1(ADDR.volume, [this.level]));
     return (this.ready = true);
   }
 
@@ -188,15 +215,24 @@ export class PianoMetronome {
     this.port.send(dt1(ADDR.toggle, [0]));
     this.on = on;
     this.lastToggle = now();
+    if (on) this.confirmed = false;
+    this.check(2);
+  }
+
+  /** Ask whether the toggle did what it should; if it did the opposite (or nothing), once more. */
+  private check(tries: number) {
     clearTimeout(this.checkTimer);
-    this.checkTimer = setTimeout(() => {
-      const r = this.reported;
-      if (!r || r.t < this.lastToggle || r.on === this.on) return;
-      // The state was wrong, so the toggle did the opposite: once more.
+    this.checkTimer = setTimeout(async () => {
+      const at = this.lastToggle;
+      const s = await this.read(ADDR.status);
+      if (s === null || at !== this.lastToggle || (s !== 0) === this.on) return;
+      const t = now();
       this.port.send(dt1(ADDR.toggle, [0]));
-      this.lastToggle = now();
-      this.onCorrected?.(this.on, this.lastToggle);
-    }, SETTLE_MS);
+      this.lastToggle = t;
+      this.note(`was ${this.on ? 'off' : 'on'} after switching it ${this.on ? 'on' : 'off'}: switched again`);
+      this.onCorrected?.(this.on, t);
+      if (tries > 1) this.check(tries - 1);
+    }, PRESS_MS);
   }
 }
 
@@ -204,6 +240,8 @@ export class PianoMetronome {
 
 /** Sent this long before the first click is due; what is left of the delay goes into the latency. */
 export const START_LEAD_MS = 60;
+/** Timers are woken up this early and the rest waited out (0 in tests, where time stands still). */
+export const spin = { ms: 8 };
 
 interface Segment {
   /** Audio-clock times of the first click and of the end (one beat after the last click). */
@@ -214,19 +252,26 @@ interface Segment {
   /** performance.now() time the first click is due, from when the start was really sent; null = not yet. */
   first: number | null;
   done: boolean;
+  /** Goes on from the one before with a new tempo, without a stop. */
+  joined: boolean;
 }
 
 /**
  * Drives the piano's metronome from the app's schedule. It keeps the beat itself, so it is started
- * once per stretch of equal tempo: a run that follows another at the same tempo just goes on.
+ * once: a run that follows another just goes on, and a new tempo is set on its first beat while the
+ * metronome runs (stopping and starting it in between would be two key presses within a beat).
+ *
+ * The time is taken from the moment a message was really sent, never from the audio clock, which
+ * can jump by many ms on an iPad.
  */
 export class PianoBeat {
   private segs: Segment[] = [];
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private stopped = false;
+  private muted = false;
 
-  /** `perfAt`: performance.now() time of an audio-clock time. */
-  constructor(private metro: PianoMetronome, private perfAt: (ctxTime: number) => number) {
+  /** `ctxNow`: the audio clock, in which the app schedules. */
+  constructor(private metro: PianoMetronome, private ctxNow: () => number) {
     metro.onCorrected = (on, t) => {
       const s = this.segs.find((x) => x.first !== null && !x.done);
       if (on && s) s.first = t + START_LEAD_MS;
@@ -255,51 +300,95 @@ export class PianoBeat {
     const end = t0 + to * beatSec;
     const inBar = ((from % bpb) + bpb) % bpb;
     const prev = this.segs[this.segs.length - 1];
-    if (prev && !prev.done && Math.abs(prev.end - start) < 0.01 && Math.abs(prev.beatSec - beatSec) < 1e-6 && prev.bpb === bpb && Math.round((start - prev.start) / beatSec) % bpb === inBar) {
-      prev.end = end;
-      return true;
+    const live = prev && !prev.done;
+    if (live) {
+      // Only straight on, on the piano's own bar lines.
+      const beats = (start - prev.start) / prev.beatSec;
+      if (Math.abs(prev.end - start) > 0.01 || prev.bpb !== bpb || Math.round(beats) % bpb !== inBar) return false;
+      if (Math.abs(prev.beatSec - beatSec) < 1e-6) {
+        prev.end = end;
+        return true;
+      }
     }
     if (inBar) return false; // it always begins with an accent
-    const seg: Segment = { start, end, beatSec, bpb, first: null, done: false };
-    const running = this.segs.some((s) => !s.done);
+    const seg: Segment = { start, end, beatSec, bpb, first: null, done: false, joined: live };
     this.segs.push(seg);
-    if (!running) this.setup(seg);
-    // Wake up a little early and wait out the rest: timers are only precise to a few ms.
-    const due = () => (this.timeOf(seg.start) ?? this.perfAt(seg.start)) - START_LEAD_MS;
-    this.at(() => due() - 8, () => {
-      const target = due();
-      for (let i = 0; i < 1e6 && now() < target; i++);
-      this.metro.toggle(true);
-      seg.first = Math.max(target, now()) + START_LEAD_MS;
+    if (live) {
+      const beat = this.timeOf(start) ?? now() + (start - this.ctxNow()) * 1000;
+      this.onTime(beat - START_LEAD_MS, (late) => {
+        this.metro.setTempo(Math.round(60 / beatSec));
+        this.metro.note(`${Math.round(60 / prev.beatSec)} → ${Math.round(60 / beatSec)} BPM while running`);
+        // Sent late: that much of the first beat still had the old tempo.
+        seg.first = (prev.first ?? beat) + (prev.end - prev.start) * 1000 + late * (1 - beatSec / prev.beatSec);
+        prev.done = true;
+        this.armStop(seg);
+      });
+      return true;
+    }
+    this.metro.setTempo(Math.round(60 / beatSec));
+    this.metro.setBeat(bpb);
+    this.onTime(now() + (start - this.ctxNow()) * 1000 - START_LEAD_MS, () => {
+      const t = now();
+      if (!this.muted) this.metro.toggle(true);
+      seg.first = t + START_LEAD_MS;
       this.armStop(seg);
     });
     return true;
   }
 
-  private setup(seg: Segment) {
-    this.metro.setTempo(Math.round(60 / seg.beatSec));
-    this.metro.setBeat(seg.bpb);
+  /** Is this time inside something it plays (or will play)? */
+  covers(ctxTime: number): boolean {
+    return !this.stopped && this.segs.some((s) => ctxTime >= s.start - 0.001 && ctxTime <= s.end + 0.01);
+  }
+
+  /** The clicks turned out to be elsewhere (see sync.ts): move everything by `ms`. */
+  shift(ms: number) {
+    for (const s of this.segs) if (s.first !== null) s.first += ms;
+    this.metro.note(`all notes ${Math.abs(Math.round(ms))} ms ${ms > 0 ? 'late' : 'early'}: run moved`);
   }
 
   /** Off half a beat after the last click; `end` may have moved on by then. */
   private armStop(seg: Segment) {
     if (!isFinite(seg.end)) return;
     const planned = seg.end;
-    this.at(() => seg.first! + (planned - seg.start - seg.beatSec / 2) * 1000, () => {
+    this.at(seg.first! + (planned - seg.start - seg.beatSec / 2) * 1000, () => {
       if (seg.end !== planned) return this.armStop(seg);
+      const next = this.segs[this.segs.indexOf(seg) + 1];
+      if (next?.joined) return; // goes on
       this.metro.toggle(false);
       seg.done = true;
-      const next = this.segs.find((s) => !s.done);
-      if (next) this.setup(next);
     });
   }
 
-  private at(when: () => number, fn: () => void) {
-    const t = setTimeout(() => {
-      this.timers.delete(t);
+  /** Silent during a run (volume at 0); it comes back on the next bar. */
+  mute(on: boolean) {
+    if (on === this.muted) return;
+    this.muted = on;
+    const s = this.segs.find((x) => !x.done && x.first !== null);
+    if (this.stopped || !s) return;
+    if (on) return this.metro.toggle(false);
+    const bar = s.bpb * s.beatSec * 1000;
+    const next = s.first! + Math.ceil((now() + PRESS_MS + 100 - s.first!) / bar) * bar;
+    if (next > s.first! + (s.end - s.start - s.beatSec / 2) * 1000) return;
+    this.onTime(next - START_LEAD_MS, () => {
+      if (!this.muted && !s.done) this.metro.toggle(true);
+    });
+  }
+
+  private at(t: number, fn: () => void) {
+    const id = setTimeout(() => {
+      this.timers.delete(id);
       fn();
-    }, Math.max(0, when() - now()));
-    this.timers.add(t);
+    }, Math.max(0, t - now()));
+    this.timers.add(id);
+  }
+
+  /** Run `fn` at this time: timers alone are only precise to a few ms. */
+  private onTime(t: number, fn: (late: number) => void) {
+    this.at(t - spin.ms, () => {
+      for (let i = 0; i < 1e6 && now() < t; i++);
+      fn(Math.max(0, now() - t));
+    });
   }
 
   /**
@@ -314,7 +403,7 @@ export class PianoBeat {
     if (!s || ctxTime > s.end + 0.01) return null;
     // Not started yet: it will be, in time with the one before.
     const prev = this.segs[i - 1];
-    if (s.first === null && prev && Math.abs(prev.end - s.start) < 0.01) s = prev;
+    if (s.first === null && s.joined) s = prev;
     return s.first === null ? null : s.first + (ctxTime - s.start) * 1000;
   }
 

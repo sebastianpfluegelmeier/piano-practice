@@ -175,6 +175,8 @@ export class Midi {
   }
 
   private useAccess(a: MIDIAccess) {
+    // Another connection may stamp its messages in another clock.
+    this.timing = new MidiTiming();
     this.access = a;
     a.onstatechange = () => {
       this.bindInputs();

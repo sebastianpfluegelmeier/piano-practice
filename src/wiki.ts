@@ -3,6 +3,7 @@
 
 import { BASICS, READING, TEXT, scaleFingeringHtml, arpFingeringHtml } from './guides';
 import { FAMILIES } from './engine';
+import { hintLegend } from './hints';
 import { fingerNumbersFigure } from './diagrams';
 import { allKeys, keyLabel, type Key } from './theory';
 import { CLEAN_SCORE, CLEAN_NEEDED, REVIEW_DAYS, MAX_ATTEMPTS } from './curriculum';
@@ -109,8 +110,8 @@ function scoringArticle(): string {
       '<b>Your level</b> per exercise type rises with mastered exercises and good runs and falls with struggles. "Too easy" / "Too hard" move it by 0.3 at once.',
     ]))}
     ${sec('While playing', ul([
-      'Notes turn green (fine), orange (early, late, too loud/soft, too short/long) or red (missed); small bubbles say what happened and fade out.',
-      'Wrong and extra notes leave a small red marker ("+E4") where they happened, until the next run.',
+      'Notes turn green (fine), orange (early, late, too loud/soft, too short/long) or red (missed); a symbol shows what was wrong and fades out (see “Symbols while playing”).',
+      'Wrong and extra notes leave a small red marker ("×E4", "+E4") where they happened, until the next run.',
     ]))}`;
 }
 
@@ -122,6 +123,7 @@ export function articles(): Article[] {
   const out: Article[] = [
     { id: 'basics', title: 'Piano basics', group: 'Getting started', html: `<p class="g-what">Posture, hand shape and the finger numbers used everywhere in this app.</p>${BASICS}<div class="wiki-figs">${fingerNumbersFigure()}</div>` },
     { id: 'reading-notes', title: 'Reading the notes', group: 'Getting started', html: `<p class="g-what">Where the notes are on the staff, note values and counting.</p>${READING}` },
+    { id: 'symbols', title: 'Symbols while playing', group: 'Getting started', html: `<p class="g-what">While you play, a symbol next to the cursor shows what was wrong. One, two or three arrowheads, chevrons or blocks mean slightly, clearly or far off.</p>${hintLegend()}<p>Time runs from left to right, as in the notes: the upright line is the beat, and the arrow shows on which side of it you played. For note lengths the line is the end of the note. Several symbols of one kind in red are several notes at once.</p>` },
     { id: 'scoring', title: 'How runs are scored', group: 'Getting started', html: scoringArticle() },
     { id: 'scale-fingering', title: 'Scale fingering', group: 'Reference', html: scaleArticle() },
     { id: 'arpeggio-fingering', title: 'Arpeggio fingering', group: 'Reference', html: arpArticle() },

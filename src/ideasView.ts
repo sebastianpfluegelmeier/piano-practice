@@ -12,6 +12,7 @@ export interface IdeasDeps {
   uid: () => string;
   latencyMs: () => number;
   metronomeVolume: () => number;
+  volumeSlider: () => string;
   /** Prepare the piano's own metronome, when it is chosen. */
   ready: () => Promise<void>;
   /** Called before recording or playing, so the practice screen stops anything it is doing. */
@@ -96,6 +97,7 @@ export class IdeasView {
             <label class="check-inline"><input type="checkbox" id="id-click"${this.metronome ? ' checked' : ''}> Metronome</label>
             <label class="check-inline"><input type="checkbox" id="id-countin"${this.countIn ? ' checked' : ''}> Count-in bar</label>
           </div>
+          ${this.d.volumeSlider()}
           <span class="ideas-status" id="id-status">${recording ? 'Recording…' : 'Play an idea to the metronome. It is written down as you play.'}</span>
         </div>
       </section>
