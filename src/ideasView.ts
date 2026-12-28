@@ -12,6 +12,8 @@ export interface IdeasDeps {
   uid: () => string;
   latencyMs: () => number;
   metronomeVolume: () => number;
+  /** Prepare the piano's own metronome, when it is chosen. */
+  ready: () => Promise<void>;
   /** Called before recording or playing, so the practice screen stops anything it is doing. */
   stopOthers: () => void;
 }
@@ -35,6 +37,7 @@ interface Rec {
   raf: number;
   lastDraw: number;
   metronome: boolean;
+  byPiano: boolean; // t0Perf comes from the piano's own metronome
 }
 
 export class IdeasView {
@@ -49,6 +52,7 @@ export class IdeasView {
   private metronome = true;
   private playAs: 'played' | 'quantized' = 'played';
   private el: HTMLElement;
+  private starting = false;
 
   constructor(private d: IdeasDeps) {
     this.el = document.getElementById('view-ideas')!;
@@ -223,6 +227,14 @@ export class IdeasView {
     const audio = this.d.audio;
     const ctx = audio.ensure();
     if (ctx.state !== 'running') await ctx.resume().catch(() => undefined);
+    if (this.starting) return;
+    this.starting = true;
+    try {
+      await this.d.ready();
+    } finally {
+      this.starting = false;
+    }
+    if (this.rec || this.el.hidden) return;
     audio.volume = this.d.metronomeVolume();
     audio.resetClock();
     const beatSec = 60 / this.bpm;
@@ -242,8 +254,12 @@ export class IdeasView {
       raf: 0,
       lastDraw: 0,
       metronome: this.metronome,
+      byPiano: false,
     };
     const r = this.rec;
+    // The piano's own metronome runs by itself until Stop (or to the end of the count-in).
+    const to = this.metronome ? Infinity : 0;
+    if (audio.volume > 0 && to > -countIn && audio.beatOut?.play(t0, beatSec, -countIn, to, this.bpb)) r.scheduledTo = Infinity;
     // The metronome is scheduled a second ahead, for as long as the recording runs.
     const tick = () => {
       if (this.rec !== r) return;
@@ -255,6 +271,12 @@ export class IdeasView {
         r.scheduledTo = to;
       }
       audio.sampleClock();
+      // The piano's own metronome sets the time once it has started.
+      const byPiano = audio.pianoTimeOf(r.t0);
+      if (byPiano !== null) {
+        r.t0Perf = byPiano;
+        r.byPiano = true;
+      }
       const st = document.getElementById('id-status');
       if (st) {
         const beat = (performance.now() - r.t0Perf) / (60000 / r.bpm);
@@ -309,7 +331,7 @@ export class IdeasView {
     this.d.audio.stopAll();
     // A steadier clock bridge than at the start (sampled during the recording).
     const stable = this.d.audio.stablePerfAt(r.t0);
-    if (Math.abs(stable - r.t0Perf) < 200) r.t0Perf = stable;
+    if (!r.byPiano && Math.abs(stable - r.t0Perf) < 200) r.t0Perf = stable;
     const snap = this.snapshot(r, performance.now());
     this.rec = null;
     // Notes before the count-in ended (early pickups) are kept; nothing at all → nothing saved.

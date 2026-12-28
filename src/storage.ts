@@ -3,9 +3,10 @@ import { emptyFlash, type FlashState } from './flashcards';
 // IndexedDB persistence (runs + key/value state) with an in-memory fallback.
 import type { FamilyId, RunRecord } from './types';
 import { emptySkill, type SkillState } from './skill';
-import type { ClickSound, ClickVia } from './midi';
 import type { LoudnessModel } from './miccalib';
 import { emptyLibrary, type Entry, type Library } from './curriculum';
+
+export type MetronomeSound = 'browser' | 'note' | 'own';
 
 export interface Settings {
   theme: 'system' | 'light' | 'dark';
@@ -13,12 +14,12 @@ export interface Settings {
   enabled: FamilyId[];
   hints: boolean;
   metronome: number; // 0..1
-  /** Metronome from this device, or a drum sound of the piano over MIDI. */
-  metronomeSound: 'browser' | ClickSound;
-  /** How the click reaches the piano (what works depends on the MIDI browser and the piano). */
-  metronomeVia: ClickVia;
-  /** Latency of the metronome place not in use (device / piano): each has its own. */
-  latencyOther: number | null;
+  /** Metronome from this device, a high note of the piano, or the piano's own metronome. */
+  metronomeSound: MetronomeSound;
+  /** `latencyMs` belongs to the metronome sound in use; the others keep theirs here. */
+  latencyBy: Partial<Record<MetronomeSound, number>>;
+  /** Beat numbers of the piano's metronome (see BEAT_SHIFTS), when the piano does not tell. */
+  beatShift: number;
   /** Measured loudness per velocity of this piano (device setting), see miccalib.ts. */
   loudness: LoudnessModel | null;
   inputId: string;
@@ -55,8 +56,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hints: true,
   metronome: 0.6,
   metronomeSound: 'browser',
-  metronomeVia: 'timed',
-  latencyOther: null,
+  latencyBy: {},
+  beatShift: -1,
   loudness: null,
   inputId: 'all',
   outputId: 'synth',
@@ -207,6 +208,14 @@ export async function loadSettings(uid: string): Promise<Settings> {
     if (s.minutesPerItem === 2) s.minutesPerItem = 3;
     s.v = 2;
   }
+  // The piano's drum sounds (which the FP-10 does not play) became one high note.
+  const old = s as { metronomeSound?: string; latencyOther?: number | null; metronomeVia?: string };
+  if (old.metronomeSound && !['browser', 'note', 'own'].includes(old.metronomeSound)) {
+    s.metronomeSound = 'note';
+    s.latencyBy = { note: s.latencyMs ?? 0, ...(typeof old.latencyOther === 'number' ? { browser: old.latencyOther } : {}) };
+  }
+  delete old.latencyOther;
+  delete old.metronomeVia;
   // Player settings; the first player falls back to the old shared settings.
   const prefs = await getKV<UserPrefs | null>(`prefs@${uid}`, null);
   return { ...DEFAULT_SETTINGS, ...s, ...(prefs ?? (uid === DEFAULT_USER ? userPart(s) : {})) };

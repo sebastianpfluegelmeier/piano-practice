@@ -1,5 +1,5 @@
 import './style.css';
-import { Midi, type NoteMsg, type ClickVia } from './midi';
+import { Midi, type NoteMsg } from './midi';
 import { Audio } from './audio';
 import { Keyboard } from './keyboard';
 import { articles } from './wiki';
@@ -21,7 +21,7 @@ import { randomSeed, makeRng } from './rng';
 import { keyId, mod } from './theory';
 import { IdeasView } from './ideasView';
 import { CARDS, activeCards, known, nextCard, answer as flashAnswer, roundScore, cardExercise, cardName, cardById, ROUND, DRILL_GAPS, type Card, type FlashState, type RoundAnswer } from './flashcards';
-import { PianoMetronome, startStats } from './pianometro';
+import { PianoMetronome, PianoBeat } from './pianometro';
 import { endRinging, releaseKey } from './pedal';
 import { isStruck, type Exercise, type PlayedNote, type RunRecord, type FamilyId } from './types';
 import { beatTicks } from './ticks';
@@ -48,6 +48,8 @@ let runs: RunRecord[] = [];
 const midi = new Midi();
 const audio = new Audio();
 let ideas: IdeasView | null = null;
+const pianoMetro = new PianoMetronome({ available: () => midi.sysex && !!midi.piano(), send: (b) => midi.sendSysex(b), listen: (fn) => midi.onSysex(fn) });
+const pianoBeat = new PianoBeat(pianoMetro, (t) => audio.stablePerfAt(t));
 let kb: Keyboard;
 const rng = makeRng(randomSeed());
 
@@ -87,7 +89,8 @@ function goTab(v: string) {
     if (!ideas)
       ideas = new IdeasView({
         audio, midi, uid,
-        latencyMs: () => settings.latencyMs,
+        latencyMs: runLat,
+        ready: async () => void (runOnBeat = await readyMetronome()),
         metronomeVolume: () => settings.metronome,
         stopOthers: () => stopAll(),
       });
@@ -102,7 +105,7 @@ function goTab(v: string) {
 }
 
 function showView(v: string) {
-  if (v !== 'settings' && pianoMetro?.on) void pianoMetro.stop();
+  if (v !== currentTab && currentTab === 'settings') audio.stopAll();
   if (v === 'practice' && lib.session.focus) v = 'exercises';
   currentTab = v;
   // The Exercises tab shows the practice screen once a type is chosen, else the list of types.
@@ -1092,7 +1095,35 @@ let pendingRun: PendingRun | null = null;
 let chainScores: number[] = [];
 let lastBg: { out: ScoreOutput; before: number; after: number; step: Step } | null = null;
 
+/** The run uses the piano's own metronome (it cannot play eighth-note meters). */
+let runOnBeat = false;
+/** Latency for the clicks this run uses. */
+function runLat(): number {
+  if (settings.metronomeSound !== 'own' || runOnBeat) return settings.latencyMs;
+  return settings.latencyBy[midi.piano() ? 'note' : 'browser'] ?? settings.latencyMs;
+}
+
+/** Get the piano's own metronome ready, when it is chosen. True when it will click. */
+async function readyMetronome(): Promise<boolean> {
+  if (settings.metronomeSound !== 'own' || settings.metronome <= 0) return false;
+  if (!midi.sysex) await midi.enableSysex();
+  const ok = await pianoMetro.prepare(settings.metronome);
+  if (!pianoMetro.beatShiftKnown) pianoMetro.beatShift = settings.beatShift;
+  return ok;
+}
+
+let starting = false;
 async function startRun(countInBars = 1) {
+  if (starting) return;
+  starting = true;
+  try {
+    await beginRun(countInBars);
+  } finally {
+    starting = false;
+  }
+}
+
+async function beginRun(countInBars: number) {
   closeModal();
   if (!cur) return;
   stopAll();
@@ -1109,6 +1140,9 @@ async function startRun(countInBars = 1) {
     drawScore();
   }
   const ctx = await audio.ready();
+  const mine = cur;
+  const ready = await readyMetronome();
+  if (cur !== mine || mode === 'flash' || $('#view-practice').hidden) return; // left meanwhile
   audio.volume = settings.metronome;
   const { ex } = cur;
   const countIn = ex.beatsPerBar * countInBars;
@@ -1116,14 +1150,14 @@ async function startRun(countInBars = 1) {
   scheduleClicks(ex, t0, -countIn, Math.ceil(soundEnd(ex) - 1e-6));
   audio.resetClock();
   notesDuringRun = 0;
-  feedback('');
+  feedback(settings.metronomeSound === 'own' && settings.metronome > 0 && !ready ? 'The piano\'s metronome does not answer: using another click for this run.' : '');
   $('#score-wrap').scrollTo({ top: 0 });
   runLoop(ex, t0, countIn, 1);
 }
 
 /** The soft in-between ticks of one beat (a run's last beat normally has none: it ends there). */
 function scheduleSubTicks(ex: Exercise, t0: number, b: number) {
-  if (ex.meter || ex.bpm > SUB_CLICK_MAX || b < 0) return;
+  if (ex.meter || ex.bpm > SUB_CLICK_MAX || b < 0 || audio.beatOut?.playing) return;
   const n = beatTicks(ex)(b);
   const beatSec = 60 / ex.bpm;
   for (let k = 1; k < n; k++) audio.click(t0 + (b + k / n) * beatSec, 'sub');
@@ -1193,7 +1227,16 @@ function showAutoNext(text: string | null, ms = 0, kind = '') {
 function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
   const beatMs = 60000 / ex.bpm;
   const endBeat = soundEnd(ex);
-  t0Perf = n === 1 ? audio.perfAt(t0) : audio.stablePerfAt(t0);
+  runOnBeat = audio.beatOut !== null && settings.metronome > 0 && !ex.meter && pianoBeat.can(60 / ex.bpm, ex.beatsPerBar);
+  t0Perf = audio.pianoTimeOf(t0) ?? (n === 1 ? audio.perfAt(t0) : audio.stablePerfAt(t0));
+  const moveStart = (d: number) => {
+    t0Perf += d;
+    for (const p of played) {
+      p.on -= d;
+      if (p.off !== null) p.off -= d;
+      if (p.soundOff !== undefined) p.soundOff -= d;
+    }
+  };
   startLagMonitor();
   played = [];
   live = settings.liveFeedback ? new LiveJudge(ex, pedalDown) : null;
@@ -1220,6 +1263,9 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
   const firstBeat = Math.min(...ex.events.map((e) => e.beat), ...(ex.slots ?? []).map((sl) => sl.beat), ex.totalBeats);
   const tick = () => {
     const t = now();
+    // The piano's own metronome sets the time once it has started.
+    const byPiano = audio.pianoTimeOf(t0);
+    if (byPiano !== null && byPiano !== t0Perf) moveStart(byPiano - t0Perf);
     const beat = (t - t0Perf) / beatMs;
     if (beat < 0) {
       ci.hidden = !(countIn > 0);
@@ -1243,17 +1289,9 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
         mode = 'run';
         ci.hidden = true;
         // Refine the start time from the clock readings taken during the count-in.
-        if (audio.clockSamples() >= 5) {
-          const refined = audio.stablePerfAt(t0);
-          const d = refined - t0Perf;
-          if (Math.abs(d) < 100) {
-            t0Perf = refined;
-            for (const p of played) {
-              p.on -= d;
-              if (p.off !== null) p.off -= d;
-              if (p.soundOff !== undefined) p.soundOff -= d;
-            }
-          }
+        if (byPiano === null && audio.clockSamples() >= 5) {
+          const d = audio.stablePerfAt(t0) - t0Perf;
+          if (Math.abs(d) < 100) moveStart(d);
         }
       }
       placeCursor(Math.min(beat, ex.totalBeats));
@@ -1272,7 +1310,7 @@ function runLoop(ex: Exercise, t0: number, countIn: number, n: number) {
             }
           }
         }
-        showLive(live.sweep(t - t0Perf - settings.latencyMs));
+        showLive(live.sweep(t - t0Perf - runLat()));
       }
       // Chained run but nothing played since its start: the player stopped, so end the chain.
       if (n > 1 && !played.length && beat > firstBeat + 2 && !pendingRun) {
@@ -1314,7 +1352,7 @@ function planNext(ex: Exercise, t0: number, n: number): { ex: Exercise; t0: numb
   if (!settings.autoContinue || n >= CHAIN_MAX || !cur || !item || !played.length || isReading()) return null;
   const beatMs = 60000 / ex.bpm;
   const cutBeat = ex.totalBeats > ex.beatsPerBar ? ex.totalBeats - ex.beatsPerBar : ex.totalBeats / 2;
-  const nowRel = now() - t0Perf - settings.latencyMs;
+  const nowRel = now() - t0Perf - runLat();
   const so = played
     .filter((p) => p.on < cutBeat * beatMs - 20)
     .map((p) => ({ ...p, vel: mapVel(p.vel), off: p.off ?? nowRel }));
@@ -1336,7 +1374,7 @@ function planNext(ex: Exercise, t0: number, n: number): { ex: Exercise; t0: numb
   }
   scheduleClicks(nextEx, t0n, 0, Math.ceil(soundEnd(nextEx) - 1e-6));
   showAutoNext(`↻ Continuing · run ${n + 1} of ${CHAIN_MAX}${nextEx.bpm !== ex.bpm ? ` · ${nextEx.bpm} BPM` : ''}`);
-  return { ex: nextEx, t0: t0n, t0Perf: audio.stablePerfAt(t0n) };
+  return { ex: nextEx, t0: t0n, t0Perf: audio.pianoTimeOf(t0n) ?? audio.stablePerfAt(t0n) };
 }
 
 /** Close open notes, score, update levels and the curriculum, save. */
@@ -1395,7 +1433,7 @@ async function finishPending() {
   pendingRun = null;
   if (!r || !cur) return;
   if (!r.played.length) return;
-  const res = scoreAndRecord(r.ex, r.played, r.endAt - r.t0Perf - settings.latencyMs);
+  const res = scoreAndRecord(r.ex, r.played, r.endAt - r.t0Perf - runLat());
   lastBg = res;
   if (res.step.done) {
     // Finished by this run after all (e.g. mastered, or its time is up): stop the next one.
@@ -1457,7 +1495,7 @@ async function finishRun() {
     );
     return;
   }
-  endChain(scoreAndRecord(ex, played, t - t0Perf - settings.latencyMs));
+  endChain(scoreAndRecord(ex, played, t - t0Perf - runLat()));
 }
 
 /** Stop pressed during a chain: runs already played are kept, the one in progress is dropped. */
@@ -1474,7 +1512,7 @@ function stopChain(byUser = true): boolean {
     const r = pendingRun;
     pendingRun = null;
     cur!.ex = r.ex;
-    endChain(scoreAndRecord(r.ex, r.played, r.endAt - r.t0Perf - settings.latencyMs));
+    endChain(scoreAndRecord(r.ex, r.played, r.endAt - r.t0Perf - runLat()));
   } else endChain(lastBg!);
   if (byUser) feedback('Stopped. The runs before this one were kept.');
   return true;
@@ -1807,10 +1845,10 @@ function finishFlash(early: boolean) {
 function onPedal(down: boolean, at: number) {
   pedalDown = down;
   if (mode !== 'run' && mode !== 'countin') return;
-  const t = at - t0Perf - settings.latencyMs;
+  const t = at - t0Perf - runLat();
   if (!down) {
     endRinging(played, t);
-    if (pendingRun) endRinging(pendingRun.played, at - pendingRun.t0Perf - settings.latencyMs);
+    if (pendingRun) endRinging(pendingRun.played, at - pendingRun.t0Perf - runLat());
   }
   if (live) showLive(live.onPedal(down, t));
 }
@@ -1821,17 +1859,17 @@ function onNote(m: NoteMsg) {
   if (mode === 'flash' && m.type === 'on') flashNote(m.midi);
   if (mode === 'run' || mode === 'countin') {
     if (m.type === 'on') notesDuringRun++;
-    const t = m.t - t0Perf - settings.latencyMs;
+    const t = m.t - t0Perf - runLat();
     if (m.type === 'on') {
       endRinging(played, t, m.midi);
-      if (pendingRun) endRinging(pendingRun.played, m.t - pendingRun.t0Perf - settings.latencyMs, m.midi);
+      if (pendingRun) endRinging(pendingRun.played, m.t - pendingRun.t0Perf - runLat(), m.midi);
     }
     if (m.type === 'on') played.push({ midi: m.midi, vel: m.vel, on: t, off: null });
     if (m.type === 'on' && live) showLive([live.onNote(m.midi, mapVel(m.vel), t)]);
     else if (m.type === 'off') {
       if (live) showLive([live.onNoteOff(m.midi, t)]);
       // Else a note held over from the previous run of a chain.
-      if (!releaseKey(played, m.midi, t, pedalDown) && pendingRun) releaseKey(pendingRun.played, m.midi, m.t - pendingRun.t0Perf - settings.latencyMs, pedalDown);
+      if (!releaseKey(played, m.midi, t, pedalDown) && pendingRun) releaseKey(pendingRun.played, m.midi, m.t - pendingRun.t0Perf - runLat(), pedalDown);
     }
   }
   if (calib && m.type === 'on') calib.taps.push(m.t);
@@ -2153,46 +2191,78 @@ async function saveSettings() {
   await store.saveSettings(settings, uid());
 }
 
-/** Send the metronome to the piano's drum part, or play it here. */
+/** Where the clicks go. The high piano note also covers what the piano's own metronome cannot play. */
 function applyMetronomeSound() {
-  const s = settings.metronomeSound;
-  audio.clickOut = s === 'browser' ? null : (kind, volume, at) => midi.drum(s, kind, volume, at, settings.metronomeVia);
+  const m = settings.metronomeSound;
+  audio.clickOut = m === 'browser' ? null : (kind, volume, at) => midi.clickNote(kind, volume, at);
+  audio.beatOut = m === 'own' ? pianoBeat : null;
+  if (!pianoMetro.beatShiftKnown) pianoMetro.beatShift = settings.beatShift;
 }
 
-function setMetronomeSound(next: typeof settings.metronomeSound) {
-  // A click from the piano arrives over MIDI, one from here through the speaker: separate latencies.
-  if ((next === 'browser') !== (settings.metronomeSound === 'browser')) {
-    const now = settings.latencyMs;
-    settings.latencyMs = settings.latencyOther ?? now;
-    settings.latencyOther = now;
-  }
+function setLatency(ms: number) {
+  settings.latencyMs = ms;
+  settings.latencyBy = { ...settings.latencyBy, [settings.metronomeSound]: ms };
+  const el = document.getElementById('met-lat');
+  if (el) el.innerHTML = metLatencyNote();
+}
+
+function metLatencyNote(): string {
+  const m = settings.metronomeSound;
+  return m !== 'browser' && settings.latencyBy[m] === undefined
+    ? '<b>Not calibrated yet for this sound:</b> run Calibrate with microphone once.'
+    : 'Each metronome sound keeps its own latency.';
+}
+
+function setMetronomeSound(next: store.MetronomeSound) {
+  // Every click takes its own way to the ear, so each has its own latency.
+  if (settings.metronomeSound === 'browser') settings.latencyBy = { ...settings.latencyBy, browser: settings.latencyMs };
+  settings.latencyMs = settings.latencyBy[next] ?? settings.latencyMs;
+  audio.stopAll();
   settings.metronomeSound = next;
   applyMetronomeSound();
   void saveSettings();
 }
 
-const CLICK_VIAS: [ClickVia, string][] = [
-  ['timed', '1 Drums'],
-  ['now', '2 Drums, direct'],
-  ['tone', '3 Wood block tone'],
-  ['piano', '4 High piano note'],
-];
-
-/** "I hear nothing": try each way of sending the click; the last one tapped is used. */
-function clickCheckHtml(): string {
-  const out = midi.piano();
-  return `<div class="click-check"><b>No sound from the piano?</b> Tap 1 to 4 and stop at the first one you hear: it stays selected.
-    <div class="row">${CLICK_VIAS.map(([v, l]) => `<button class="quiet-button${settings.metronomeVia === v ? ' is-on' : ''}" type="button" data-via="${v}">${l}</button>`).join('')}</div>
-    <small>Sending to: ${out ? esc(out.name ?? out.id) : 'nothing'}. MIDI outputs found: ${midi.outputs().map((o) => esc(o.name ?? o.id)).join(', ') || 'none'}.</small></div>`;
-}
-
 /** Two bars of 4/4 at 100 BPM. */
-function testMetronome() {
+async function testMetronome() {
+  if (micBusy || starting) return;
   stopAll();
-  midi.resetClicks();
-  const ctx = audio.ensure();
+  const say = (h: string) => {
+    const m = document.getElementById('met-msg');
+    if (m) m.innerHTML = h;
+  };
+  const own = settings.metronomeSound === 'own';
+  const ctx = await audio.ready();
+  if (own) {
+    say('Asking the piano…');
+    const ok = await readyMetronome();
+    if (currentTab !== 'settings') return;
+    if (!ok) {
+      say(
+        !midi.piano()
+          ? '<b>No piano connected.</b>'
+          : !midi.sysex
+            ? '<b>Your MIDI browser did not allow SysEx messages</b>, which this needs. Check its MIDI permission for this site.'
+            : '<b>The piano does not answer.</b> Is it switched on, and not connected to another app?',
+      );
+      return;
+    }
+  }
   audio.volume = settings.metronome;
-  audio.clicks(ctx.currentTime + 0.3, 0.6, 0, 8, 4);
+  audio.clicks(ctx.currentTime + 0.35, 0.6, 0, 8, 4);
+  if (own) {
+    say(
+      `Two bars of 4/4: the accent should come on beat 1 of 4.${pianoMetro.beatShiftKnown ? '' : ' If it comes on other beats, <button type="button" class="quiet-button" id="s-beats">try another setting</button>.'}`,
+    );
+    const b = document.getElementById('s-beats');
+    if (b)
+      b.onclick = () => {
+        settings.beatShift = settings.beatShift >= 1 ? -1 : settings.beatShift + 1;
+        void saveSettings();
+        applyMetronomeSound();
+        void testMetronome();
+      };
+  }
 }
 
 function renderSettings() {
@@ -2216,21 +2286,23 @@ function renderSettings() {
           <small>Also used for playback in Ideas. Pick the FP-10 to hear it on the piano, in the tone selected there.</small>
         </label>
         <div class="field"><span>Metronome sound</span>
-          <div class="row"><select id="s-met" aria-label="Metronome sound">${opt('browser', 'This device', metSel)}${opt('wood', 'Piano: wood block', metSel)}${opt('click', 'Piano: click and bell', metSel)}${opt('stick', 'Piano: side stick', metSel)}</select>
+          <div class="row"><select id="s-met" aria-label="Metronome sound">${opt('browser', 'This device', metSel)}${opt('own', 'Piano: its own metronome', metSel)}${opt('note', 'Piano: high note', metSel)}</select>
           <button class="quiet-button" id="s-mettest" type="button">Test</button></div>
-          <small>${metSel === 'browser' ? 'The piano can play the click through its own speakers or headphones.' : `${midi.piano() ? '' : '<b>No piano connected: the click plays on this device.</b> '}Latency is kept separately for the piano and for this device: calibrate once after switching.`}</small>
-          ${metSel === 'browser' ? '' : clickCheckHtml()}
-        </div>
-        <div class="field"><span>The piano's own metronome (test)</span>
-          <div class="row">${[80, 120].map((b) => `<button class="quiet-button" type="button" data-pm="${b}">${b} BPM</button>`).join('')}<button class="quiet-button" type="button" data-pm="0">Stop</button><button class="quiet-button" type="button" data-pm="mic">Measure start</button></div>
-          <small id="pm-msg">Switches on the metronome built into the FP-10. Your MIDI browser may ask for permission to control the piano. If it clicks, <b>Measure start</b> listens with the microphone (piano speakers on, about 25 s) to how evenly it starts. Not used in exercises yet.</small>
+          <small id="met-msg">${
+            metSel === 'browser'
+              ? 'The piano can play the click through its own speakers or headphones.'
+              : metSel === 'own'
+                ? 'The metronome built into the FP-10, started by the app (your MIDI browser may ask for permission). It clicks on the beats only; eighth-note meters (3/8, 5/8, 6/8 …) use the high note.'
+                : 'A very high note in the tone selected on the piano.'
+          }</small>
+          <small id="met-lat">${metLatencyNote()}</small>
         </div>
         <label class="field"><span>Metronome volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${settings.metronome}"></label>
         <div class="field"><span>Latency compensation</span>
           <div class="row"><input id="s-lat" type="number" step="1" min="-200" max="300" value="${settings.latencyMs}" style="width:7rem"> <span>ms</span>
           <button class="quiet-button" id="s-miccal" type="button">Calibrate with microphone</button>
           <button class="quiet-button" id="s-calib" type="button">Tap calibration</button></div>
-          <small id="calib-msg">Subtracted from every note. <b>Microphone</b> (most accurate): the iPad listens to its own clicks and to your piano, and compares that with the MIDI notes, so your playing accuracy does not matter. Use the iPad speaker and the piano's speakers (no headphones), in a quiet room. <b>Tap</b>: play a key exactly with 12 clicks.</small>
+          <small id="calib-msg">Subtracted from every note. <b>Microphone</b> (most accurate): the iPad listens to the metronome and to your piano, and compares that with the MIDI notes, so your playing accuracy does not matter. Use the iPad speaker and the piano's speakers (no headphones), in a quiet room. <b>Tap</b>: play a key exactly with 12 clicks.</small>
         </div>
         <div class="field"><span>Dynamics</span>
           <div class="row"><button class="quiet-button" id="s-dyncal" type="button">Calibrate loudness with microphone</button>
@@ -2305,24 +2377,16 @@ function renderSettings() {
     void saveSettings();
   };
   ($('#s-met') as HTMLSelectElement).onchange = (e) => {
-    audio.stopAll();
-    setMetronomeSound((e.target as HTMLSelectElement).value as typeof settings.metronomeSound);
+    setMetronomeSound((e.target as HTMLSelectElement).value as store.MetronomeSound);
     renderSettings();
   };
-  $('#s-mettest').onclick = testMetronome;
-  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-via]'))
-    b.onclick = () => {
-      settings.metronomeVia = b.dataset.via as ClickVia;
-      void saveSettings();
-      for (const x of el.querySelectorAll('[data-via]')) x.classList.toggle('is-on', x === b);
-      testMetronome();
-    };
+  $('#s-mettest').onclick = () => void testMetronome();
   ($('#s-vol') as HTMLInputElement).oninput = (e) => {
     settings.metronome = Number((e.target as HTMLInputElement).value);
     void saveSettings();
   };
   ($('#s-lat') as HTMLInputElement).onchange = (e) => {
-    settings.latencyMs = Math.round(Number((e.target as HTMLInputElement).value) || 0);
+    setLatency(Math.round(Number((e.target as HTMLInputElement).value) || 0));
     void saveSettings();
   };
   ($('#s-kbd') as HTMLInputElement).onchange = (e) => {
@@ -2399,7 +2463,6 @@ function renderSettings() {
   };
   bindUsersPanel();
   $('#s-calib').onclick = calibrate;
-  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-pm]')) b.onclick = () => void (b.dataset.pm === 'mic' ? measurePianoMetro() : runPianoMetro(Number(b.dataset.pm)));
   $('#s-miccal').onclick = () => void micCalibrate();
   $('#s-dyncal').onclick = () => void dynCalibrate();
   const dr = document.getElementById('s-dynreset');
@@ -2461,9 +2524,11 @@ function renderTimingDiag() {
   el.innerHTML = `<div class="scroll"><table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${esc(v)}</td></tr>`).join('')}</tbody></table></div><p class="feedback">${esc(verdict)}</p>`;
 }
 
-function calibrate() {
-  const ctx = audio.ensure();
+async function calibrate() {
+  if (micBusy || calib) return;
   audio.stopAll();
+  const ctx = await audio.ready();
+  await readyMetronome();
   audio.volume = Math.max(0.4, settings.metronome);
   const beat = 0.6;
   const t0 = ctx.currentTime + 0.5;
@@ -2478,7 +2543,7 @@ function calibrate() {
     clearInterval(sampler);
     if (!calib) return;
     // Click times from the median clock reading (a single reading can be 10+ ms off).
-    calib.clicks = Array.from({ length: n }, (_, i) => audio.stablePerfAt(t0 + i * beat));
+    calib.clicks = Array.from({ length: n }, (_, i) => audio.pianoTimeOf(t0 + i * beat) ?? audio.stablePerfAt(t0 + i * beat));
     const offs: number[] = [];
     for (const tap of calib.taps) {
       const c = calib.clicks.reduce((a, b) => (Math.abs(b - tap) < Math.abs(a - tap) ? b : a));
@@ -2491,7 +2556,7 @@ function calibrate() {
     }
     offs.sort((a, b) => a - b);
     const med = Math.round(offs[Math.floor(offs.length / 2)]);
-    settings.latencyMs = med;
+    setLatency(med);
     ($('#s-lat') as HTMLInputElement).value = String(med);
     msg.textContent = `Measured ${med} ms from ${offs.length} taps. Saved.`;
     void saveSettings();
@@ -2541,25 +2606,75 @@ async function micCalibrate() {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   try {
     // Step 1: the app's clicks through speaker and microphone.
-    say('<b>Step 1 of 2:</b> stay quiet. Listening to 10 clicks…');
-    await sleep(700);
-    rec.clear();
+    const own = settings.metronomeSound === 'own';
+    if (own && !(await readyMetronome())) {
+      done();
+      say("The piano's metronome does not answer. Try Test next to Metronome sound first.");
+      return;
+    }
     const vol = audio.volume;
-    audio.volume = 1;
-    const beat = 0.6;
-    const t0 = ctx.currentTime + 0.4;
-    const clicks = Array.from({ length: 10 }, (_, i) => t0 + i * beat);
-    for (const c of clicks) audio.click(c, 'accent');
-    await sleep((0.4 + clicks.length * beat + 0.6) * 1000);
+    let clickOffs: number[];
+    let beatNote = '';
+    if (own) {
+      // It keeps the beat itself, so only its starts vary: measure eight of them, at several tempos.
+      // The last one is longer, to check the tempo itself from one accent to another.
+      const bpms = [120, 97, 137, 110, 83, 120, 137, 97];
+      const long = 16;
+      audio.volume = settings.metronome;
+      audio.resetClock();
+      for (let i = 0; i < 6; i++) audio.sampleClock();
+      await sleep(700);
+      rec.clear();
+      await sleep(200);
+      const starts: { at: number; beat: number }[] = [];
+      for (const [i, bpm] of bpms.entries()) {
+        say(`<b>Step 1 of 2:</b> stay quiet. Listening to the piano's metronome, start ${i + 1} of ${bpms.length}…`);
+        audio.sampleClock();
+        const beat = 60 / bpm;
+        const at = ctx.currentTime + 0.35;
+        const beats = i < bpms.length - 1 ? 4 : long + 1;
+        audio.clicks(at, beat, 0, beats, 4);
+        await sleep((0.35 + beats * beat + 0.35) * 1000);
+        starts.push({ at: audio.pianoTimeOf(at) ?? NaN, beat });
+      }
+      const r1 = rec.take(ctxMs);
+      let tempoErr: number | null = null;
+      const off1 = offset();
+      clickOffs = starts.flatMap((s, i) => {
+        if (isNaN(s.at)) return [];
+        const due = s.at - off1;
+        const o = findOnset(r1, due, 50, Math.min(350, s.beat * 1000 - 80));
+        if (!o) return [];
+        if (i === starts.length - 1) {
+          const last = findOnset(r1, o.perf + long * s.beat * 1000, 100, 200);
+          if (last) tempoErr = (last.perf - o.perf) / (long * s.beat * 1000) - 1;
+        }
+        return [o.perf - due];
+      });
+      if (tempoErr !== null) {
+        const drift = Math.round(tempoErr * 30000);
+        beatNote = Math.abs(drift) > 40 ? ` <b>The piano's tempo is off</b> by ${Math.abs(drift)} ms in 30 seconds.` : ` The piano's tempo is right (${Math.abs(drift)} ms off in 30 seconds).`;
+      }
+    } else {
+      say('<b>Step 1 of 2:</b> stay quiet. Listening to 10 clicks…');
+      await sleep(700);
+      rec.clear();
+      audio.volume = 1;
+      const beat = 0.6;
+      const t0 = ctx.currentTime + 0.4;
+      const clicks = Array.from({ length: 10 }, (_, i) => t0 + i * beat);
+      for (const c of clicks) audio.click(c, 'accent');
+      await sleep((0.4 + clicks.length * beat + 0.6) * 1000);
+      const r1 = rec.take(ctxMs);
+      clickOffs = clicks.flatMap((c) => {
+        const o = findOnset(r1, ctxMs(c), 20, 400);
+        return o ? [o.perf - ctxMs(c)] : [];
+      });
+    }
     audio.volume = vol;
-    const r1 = rec.take(ctxMs);
-    const clickOffs = clicks.flatMap((c) => {
-      const o = findOnset(r1, ctxMs(c), 20, 400);
-      return o ? [o.perf - ctxMs(c)] : [];
-    });
     if (clickOffs.length < 6) {
       done();
-      say(`The microphone heard only ${clickOffs.length} of 10 clicks. Turn up the metronome volume, unplug headphones and try again.`);
+      say(`The microphone heard only ${clickOffs.length} of ${own ? 8 : 10} clicks. Turn up the ${own ? 'piano' : 'metronome volume'}, unplug headphones and try again.`);
       return;
     }
     // Step 2: piano notes, as MIDI and as sound. Timing does not matter.
@@ -2603,7 +2718,7 @@ async function micCalibrate() {
       return;
     }
     const before = settings.latencyMs;
-    settings.latencyMs = res.latencyMs;
+    setLatency(res.latencyMs);
     ($('#s-lat') as HTMLInputElement).value = String(res.latencyMs);
     await saveSettings();
     const midiNote =
@@ -2613,152 +2728,11 @@ async function micCalibrate() {
     say(
       `<b>Latency ${res.latencyMs} ms</b> (was ${before} ms). Saved.<br>` +
         `Clicks: ${res.clickMs} ms from scheduling to the microphone (±${res.clickSpread}, ${res.clicks} clicks). ` +
-        `Piano: sound at the microphone ${res.pianoMs >= 0 ? `${res.pianoMs} ms after` : `${-res.pianoMs} ms before`} the MIDI timestamp (±${res.pianoSpread}, ${res.notes} notes).${midiNote}`,
+        `Piano: sound at the microphone ${res.pianoMs >= 0 ? `${res.pianoMs} ms after` : `${-res.pianoMs} ms before`} the MIDI timestamp (±${res.pianoSpread}, ${res.notes} notes).${midiNote}${beatNote}`,
     );
   } catch (e) {
     done();
     say(`Calibration failed: ${e instanceof Error ? e.message : String(e)}. Try again or use Tap calibration.`);
-  }
-}
-
-// ---------------------------------------------------------------- the piano's own metronome (test)
-
-let pianoMetro: PianoMetronome | null = null;
-let pmBusy = false;
-
-/** SysEx permission and hello to the piano. Null (with a message) when that is not possible. */
-async function connectPianoMetro(say: (h: string) => void): Promise<PianoMetronome | null> {
-  if (!midi.piano()) {
-    say('No piano connected (no MIDI output found).');
-    return null;
-  }
-  if (!midi.sysex) {
-    say('Asking the MIDI browser for permission (SysEx)…');
-    if (!(await midi.enableSysex())) {
-      say('<b>Not possible here:</b> the MIDI browser did not allow SysEx messages. Check its MIDI permission for this site, then try again. Everything else keeps working.');
-      return null;
-    }
-  }
-  if (!pianoMetro) pianoMetro = new PianoMetronome({ send: (b) => midi.sendSysex(b), listen: (fn) => midi.onSysex(fn) });
-  say('Asking the piano…');
-  await pianoMetro.connect();
-  // Left Settings meanwhile: do not start something that can no longer be stopped there.
-  return currentTab === 'settings' ? pianoMetro : null;
-}
-
-/** Start at a tempo (or change it while running); 0 stops. */
-async function runPianoMetro(bpm: number) {
-  if (pmBusy || micBusy) return;
-  const say = (h: string) => {
-    const m = document.getElementById('pm-msg');
-    if (m) m.innerHTML = h;
-  };
-  pmBusy = true;
-  try {
-    stopAll();
-    if (!bpm && !pianoMetro) return say('It is not running.');
-    const pm = await connectPianoMetro(say);
-    if (!pm) return;
-    if (!bpm) {
-      await pm.stop();
-      return say(pm.answers ? 'Stopped. The piano has its own tempo and beat back.' : 'Stop sent.');
-    }
-    await pm.setTempo(bpm);
-    await pm.setBeat(4);
-    if (currentTab !== 'settings') return;
-    pm.switch(true);
-    const answered = pm.answers ? `The piano answers${pm.roundTrip ? ` (${Math.round(pm.roundTrip)} ms round trip)` : ''}.` : 'The piano did not answer, but the messages were sent.';
-    say(`${answered} <b>You should hear its metronome at ${bpm} BPM, 4/4.</b> Tap the other tempo to change it while it runs, or Stop.`);
-  } catch (e) {
-    say(`<b>Sending failed:</b> ${esc(e instanceof Error ? e.message : String(e))}`);
-  } finally {
-    pmBusy = false;
-  }
-}
-
-/** Start the piano's metronome 8 times and listen how long after the message the first click comes. */
-async function measurePianoMetro() {
-  if (pmBusy || micBusy) return;
-  const say = (h: string) => {
-    const m = document.getElementById('pm-msg');
-    if (m) m.innerHTML = h;
-  };
-  pmBusy = true;
-  micBusy = true;
-  const rec = new MicRecorder();
-  let sampler = 0;
-  let pm: PianoMetronome | null = null;
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  try {
-    stopAll();
-    pm = await connectPianoMetro(say);
-    if (!pm) return;
-    const ctx = await audio.ready();
-    audio.setRecording(true);
-    try {
-      await rec.start(ctx);
-    } catch {
-      return say('No microphone access: allow it for this site and try again.');
-    }
-    const offs: number[] = [];
-    sampler = window.setInterval(() => offs.push(audio.perfAt(ctx.currentTime) - ctx.currentTime * 1000), 50);
-    const beatMs = 500;
-    pm.switch(false);
-    await pm.setTempo(60000 / beatMs);
-    await pm.setBeat(4);
-    await sleep(900);
-    rec.clear();
-    await sleep(300);
-    const RUNS = 8;
-    const sent: { at: number; report: number | null }[] = [];
-    for (let i = 0; i < RUNS && currentTab === 'settings'; i++) {
-      say(`Stay quiet. Start ${i + 1} of ${RUNS}…`);
-      const at = pm.switch(true);
-      await sleep(beatMs * 3.4);
-      if (at !== null) sent.push({ at, report: pm.onReportedAt });
-      pm.switch(false);
-      // Not a multiple of the beat, so a metronome that keeps counting silently would show up.
-      await sleep(650 + 90 * (i % 5));
-    }
-    const off = [...offs].sort((a, b) => a - b)[offs.length >> 1] ?? 0;
-    const r = rec.take((t) => t * 1000);
-    const heard = sent.flatMap((s) => {
-      const o = findOnset(r, s.at - off, 0, beatMs - 40);
-      return o ? [{ delay: o.perf - (s.at - off), fromReport: s.report === null ? null : o.perf - (s.report - off), t: o.perf }] : [];
-    });
-    const st = startStats(heard.map((h) => h.delay));
-    if (!st) return say(`The microphone heard the first click only ${heard.length} of ${RUNS} times. If you heard the metronome, turn up the piano (and unplug headphones) and measure again.`);
-    // The tempo itself: first to fourth click of each start.
-    const beats = heard.flatMap((h) => {
-      const o = findOnset(r, h.t + 3 * beatMs, 60, 120);
-      return o ? [(o.perf - h.t) / 3] : [];
-    });
-    const rep = heard.map((h) => h.fromReport).filter((x): x is number => x !== null);
-    const rs = startStats(rep);
-    const verdict = {
-      good: '<b>Very even:</b> good enough for scored exercises.',
-      fair: '<b>Usable, not perfect:</b> timing scores could shift a little from run to run.',
-      poor: '<b>Too uneven for timing scores,</b> but fine for recording ideas.',
-    }[st.verdict];
-    say(
-      `${verdict}<br>First click ${Math.round(st.delay)} ms after the message (includes the microphone's delay), earliest to latest ${Math.round(st.range)} ms apart, ${st.n} of ${RUNS} starts heard.` +
-        (beats.length ? ` Beat: ${(beats.reduce((a, b) => a + b, 0) / beats.length).toFixed(1)} ms (should be ${beatMs}).` : '') +
-        (rs ? ` Counted from the piano's confirmation: ${Math.round(rs.range)} ms apart.` : ' The piano sends no confirmation when it starts.') +
-        '<br>Send me these numbers.',
-    );
-  } catch (e) {
-    say(`Measuring failed: ${esc(e instanceof Error ? e.message : String(e))}`);
-  } finally {
-    clearInterval(sampler);
-    rec.stop();
-    audio.setRecording(false);
-    try {
-      await pm?.stop();
-    } catch {
-      /* piano gone */
-    }
-    micBusy = false;
-    pmBusy = false;
   }
 }
 
@@ -2936,7 +2910,7 @@ async function boot() {
     if (!$('#view-settings').hidden) renderSettings();
   });
   midiLabel();
-  void midi.init();
+  void midi.init(settings.metronomeSound === 'own');
   await loadNotationFonts();
   loadCurrent();
   // Redraw the score when its box changes size (window, rotation, keyboard on/off), never mid-run.
@@ -2962,6 +2936,14 @@ async function boot() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeModal();
   });
+  // The piano's own metronome would go on clicking after the app is gone.
+  const away = () => {
+    if (!pianoBeat.playing) return;
+    stopAll();
+    pianoBeat.stop();
+  };
+  addEventListener('pagehide', away);
+  document.addEventListener('visibilitychange', () => document.hidden && away());
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTheme(settings.theme));
 }
 

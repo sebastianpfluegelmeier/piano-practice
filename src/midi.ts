@@ -64,25 +64,8 @@ export class MidiTiming {
 }
 
 export type ClickKind = 'accent' | 'beat' | 'sub';
-export type ClickSound = 'wood' | 'click' | 'stick';
 
-/** GM2 Standard drum set (Roland's rhythm set list): [accent, other clicks]. */
-export const CLICK_NOTES: Record<ClickSound, [number, number]> = {
-  wood: [76, 77], // high / low wood block
-  click: [34, 33], // metronome bell / click
-  stick: [37, 37], // side stick, accent by loudness
-};
-
-/**
- * Ways to get a click out of the piano: drum part with timestamps (steadiest), drum part sent at the
- * moment it is due, the GM2 woodblock tone on a normal channel, or a high note of the piano tone.
- */
-export type ClickVia = 'timed' | 'now' | 'tone' | 'piano';
-
-/** Channel 10: GM2 drum bank, Standard set, full part volume. */
-const DRUM_SETUP = [[0xb9, 0, 120], [0xb9, 32, 0], [0xc9, 0], [0xb9, 7, 127]];
-
-/** Drum velocity for a click at metronome volume 0..1 (0 = silent). */
+/** Velocity of a click at metronome volume 0..1 (0 = silent). */
 export function clickVelocity(kind: ClickKind, volume: number): number {
   if (volume <= 0) return 0;
   const v = Math.min(1, volume) * { accent: 1, beat: 0.75, sub: 0.35 }[kind];
@@ -131,55 +114,36 @@ export class Midi {
     return true;
   }
 
-  private clicksReady = '';
-
-  /** One metronome click on the piano, by the given way. False when no piano is connected. */
-  drum(sound: ClickSound, kind: ClickKind, volume: number, atPerf: number, via: ClickVia = 'timed'): boolean {
+  /**
+   * One metronome click as a very high note of the piano's tone (above the range of the exercises).
+   * The FP-10 stays silent on the drum channel. Sent when due, without a timestamp: not every MIDI
+   * browser handles those. False when no piano is connected.
+   */
+  clickNote(kind: ClickKind, volume: number, atPerf: number): boolean {
     const out = this.piano();
     if (!out) return false;
     const vel = clickVelocity(kind, volume);
-    const accent = kind === 'accent';
-    const setup: Record<ClickVia, number[][]> = {
-      timed: DRUM_SETUP,
-      now: DRUM_SETUP,
-      // GM2 tone "Woodblock" on channel 2.
-      tone: [[0xb1, 0, 121], [0xb1, 32, 0], [0xc1, 115], [0xb1, 7, 127]],
-      piano: [],
+    if (vel <= 0) return true;
+    const ch = toneChannel(out);
+    const note = kind === 'accent' ? 103 : 96;
+    const wait = Math.max(0, atPerf - performance.now());
+    const send = (b: number[]) => {
+      try {
+        out.send(b);
+      } catch {
+        /* unplugged in this moment */
+      }
     };
-    const ch = { timed: 9, now: 9, tone: 1, piano: toneChannel(out) }[via];
-    const note = via === 'tone' ? (accent ? 84 : 77) : via === 'piano' ? (accent ? 103 : 96) : CLICK_NOTES[sound][accent ? 0 : 1];
-    try {
-      const key = `${out.id}/${via}`;
-      if (this.clicksReady !== key) {
-        for (const m of setup[via]) out.send(m);
-        this.clicksReady = key;
-      }
-      if (vel <= 0) return true;
-      if (via === 'timed') {
-        out.send([0x90 | ch, note, vel], atPerf);
-        out.send([0x80 | ch, note, 0], atPerf + 60);
-      } else {
-        // For MIDI browsers that do not handle timestamps: sent at the moment it is due.
-        const wait = Math.max(0, atPerf - performance.now());
-        setTimeout(() => out.send([0x90 | ch, note, vel]), wait);
-        setTimeout(() => out.send([0x80 | ch, note, 0]), wait + 60);
-      }
-      return true;
-    } catch {
-      return false; // unplugged in this moment
-    }
-  }
-
-  /** Set the sound up again before the next click (the piano may have been switched off and on). */
-  resetClicks() {
-    this.clicksReady = '';
+    setTimeout(() => send([0x90 | ch, note, vel]), wait);
+    setTimeout(() => send([0x80 | ch, note, 0]), wait + 60);
+    return true;
   }
 
   private sysexListeners = new Set<(bytes: Uint8Array, t: number) => void>();
   sysex = false;
 
   /**
-   * Ask for SysEx (only when the piano-metronome test needs it). Without permission the plain MIDI
+   * Ask for SysEx (only when the piano's own metronome is used). Without permission the plain MIDI
    * access stays as it is.
    */
   async enableSysex(): Promise<boolean> {
@@ -241,13 +205,15 @@ export class Midi {
     for (const l of this.changeListeners) l();
   }
 
-  async init() {
+  async init(sysex = false) {
     this.bindQwerty();
     if (!('requestMIDIAccess' in navigator)) {
       this.status = 'unsupported';
       this.changed();
       return;
     }
+    if (sysex && (await this.enableSysex())) return;
+    if (this.access) return; // plain access without SysEx
     try {
       const access = await navigator.requestMIDIAccess({ sysex: false });
       this.status = 'ready';

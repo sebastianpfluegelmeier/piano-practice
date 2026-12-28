@@ -29,18 +29,7 @@ it('finds the piano again when its id changed; the browser choice stays the brow
   m.outputId = 'synth';
   expect(m.output()).toBeNull();
   expect(m.send(60, 70, 0, 50)).toBe(false);
-  expect(m.drum('wood', 'beat', 0.6, 0)).toBe(true); // the metronome does not depend on playback
-});
-
-it('clicks use the drum channel, set up once; volume 0 is silent', () => {
-  const { m, sent } = setup('Roland Digital Piano');
-  m.drum('wood', 'accent', 1, 500);
-  m.drum('wood', 'beat', 1, 900);
-  m.drum('wood', 'beat', 0, 1300);
-  const on = sent.filter((x) => x.d[0] === 0x99);
-  expect(on.map((x) => [x.d[1], x.t])).toEqual([[76, 500], [77, 900]]);
-  expect(sent.filter((x) => x.d[0] === 0xc9).length).toBe(1);
-  expect(clickVelocity('accent', 0.6)).toBeGreaterThan(clickVelocity('beat', 0.6));
+  expect(m.clickNote('beat', 0.6, 0)).toBe(true); // the metronome does not depend on playback
 });
 
 afterEach(() => vi.useRealTimers());
@@ -60,14 +49,15 @@ it('Stop cancels clicks not yet sent to the piano', () => {
   vi.unstubAllGlobals();
 });
 
-it('other ways to click: sent when due without timestamps, woodblock tone, high piano note', () => {
+it('clicks as a high note of the selected tone, sent when due without a timestamp; volume 0 is silent', () => {
   vi.useFakeTimers();
   const { m, sent } = setup('FP-10 Bluetooth');
   const at = performance.now() + 60;
-  for (const via of ['now', 'tone', 'piano'] as const) m.drum('wood', 'accent', 1, at, via);
-  expect(sent.some((x) => (x.d[0] & 0xf0) === 0x90)).toBe(false); // not before their time
-  vi.advanceTimersByTime(200);
-  const on = sent.filter((x) => (x.d[0] & 0xf0) === 0x90);
-  expect(on.map((x) => [x.d[0], x.t])).toEqual([[0x99, undefined], [0x91, undefined], [0x93, undefined]]);
-  expect(sent.filter((x) => (x.d[0] & 0xf0) === 0x80).length).toBe(3);
+  m.clickNote('accent', 1, at);
+  m.clickNote('beat', 1, at + 100);
+  m.clickNote('beat', 0, at + 200);
+  expect(sent).toEqual([]);
+  vi.advanceTimersByTime(400);
+  expect(sent.map((x) => [x.d[0], x.d[1], x.t])).toEqual([[0x93, 103, undefined], [0x83, 103, undefined], [0x93, 96, undefined], [0x83, 96, undefined]]);
+  expect(clickVelocity('accent', 0.6)).toBeGreaterThan(clickVelocity('beat', 0.6));
 });

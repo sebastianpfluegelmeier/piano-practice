@@ -10,6 +10,13 @@ export class Audio {
   /** Plays a click somewhere else (the piano) at a performance.now() time; false = play it here. */
   clickOut: ((kind: 'accent' | 'beat' | 'sub', volume: number, atPerf: number) => boolean) | null = null;
   private clickTimers = new Set<number>();
+  /** The piano's own metronome, for regular beats; `play` returns false for what it cannot do. */
+  beatOut: { play(t0: number, beatSec: number, from: number, to: number, bpb: number): boolean; stop(): void; timeOf(ctxTime: number): number | null; readonly playing: boolean } | null = null;
+
+  /** Like stablePerfAt, but by the piano's own beat while that is clicking; null when it is not. */
+  pianoTimeOf(ctxTime: number): number | null {
+    return this.beatOut?.timeOf(ctxTime) ?? null;
+  }
 
   private mediaEl: HTMLAudioElement | null = null;
   /** While the microphone records, the iOS audio session must allow input. */
@@ -141,6 +148,7 @@ export class Audio {
   }
 
   stopAll() {
+    this.beatOut?.stop();
     for (const t of this.clickTimers) clearTimeout(t);
     this.clickTimers.clear();
     if (this.runGain) {
@@ -193,6 +201,7 @@ export class Audio {
    * (triplets), 1 none. Used at slow tempos, where the wait between clicks is long.
    */
   clicks(t0: number, beatSec: number, from: number, to: number, beatsPerBar: number, ticks?: (beat: number) => number) {
+    if (this.volume > 0 && this.beatOut?.play(t0, beatSec, from, to, beatsPerBar)) return;
     for (let b = from; b < to; b++) {
       this.click(t0 + b * beatSec, ((b % beatsPerBar) + beatsPerBar) % beatsPerBar === 0);
       const n = b + 1 < to && ticks ? ticks(b) : 1;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { enableNewFamilies, DEFAULT_SETTINGS } from '../src/storage';
+import { enableNewFamilies, loadSettings, saveSettings, DEFAULT_SETTINGS } from '../src/storage';
 import { FAMILIES } from '../src/engine';
 import { available, emptyLibrary } from '../src/curriculum';
 import type { FamilyId } from '../src/types';
@@ -19,4 +19,14 @@ describe('new families', () => {
     const s = enableNewFamilies({ ...DEFAULT_SETTINGS, enabled: ['scale'], known: ALL }, ALL);
     expect(s.enabled).toEqual(['scale']);
   });
+});
+
+it('the former drum sounds become the high note; both latencies are kept', async () => {
+  const old = { ...DEFAULT_SETTINGS, metronomeSound: 'wood', metronomeVia: 'piano', latencyMs: 13, latencyOther: 40, latencyBy: undefined };
+  await saveSettings(old as never, 'p1');
+  const s = await loadSettings('p1');
+  expect([s.metronomeSound, s.latencyMs, s.latencyBy]).toEqual(['note', 13, { note: 13, browser: 40 }]);
+  expect(s).not.toHaveProperty('metronomeVia');
+  await saveSettings({ ...s, metronomeSound: 'own' }, 'p1');
+  expect((await loadSettings('p1')).metronomeSound).toBe('own');
 });
